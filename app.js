@@ -4,6 +4,7 @@ import { get, put, del, clear } from './db.js';
 import * as C from './cards.js';
 import * as D from './diary.js';
 import * as B from './backup.js';
+import * as L from './live.js';
 
 ml.setWorkerUrl(new URL('./maplibre-gl-worker.js', import.meta.url).href);
 const $ = s => document.querySelector(s), body = $('#body');
@@ -145,7 +146,7 @@ function filtered() {
   const q = $('#q').value.trim(), s = q.length > 1 ? O.search(q, data.pois, streets) : null;
   let l = s ? s.pois : data.pois;
   if (flt.kind) l = l.filter(p => flt.kind === 'bar' ? ['bar', 'pub', 'biergarten'].includes(p.k) : flt.kind === 'cafe' ? ['cafe', 'ice_cream'].includes(p.k) : flt.kind === 'fast_food' ? ['fast_food', 'food_court'].includes(p.k) : p.k === flt.kind);
-  if (flt.veg) l = l.filter(p => p.veg); if (flt.vgn) l = l.filter(p => p.vgn);
+  if (flt.veg) l = l.filter(p => p.veg); if (flt.vgn) l = l.filter(p => p.vgn); if (flt.out) l = l.filter(p => p.out);
   if (flt.cu) l = l.filter(p => p.cu && p.cu.includes(flt.cu));
   if (flt.open) l = l.filter(p => status(p)?.open);
   return { l, s };
@@ -156,11 +157,11 @@ const poiRow = ({ p, d }) => `<button class="row" data-poi="${esc(p.id)}"><span 
 function render() {
   document.querySelectorAll('#nav button').forEach(b => b.setAttribute('aria-current', b.dataset.go === ({ favs: 'list', tour: 'list', poi: 'list', nav: 'list', parkOne: 'park', foodmap: 'diary' }[view] || view)));
   ['parks', 'parks-t'].forEach(l => map.getLayer(l) && map.setLayoutProperty(l, 'visibility', view === 'park' ? 'visible' : 'none'));
-  if (view !== 'cards') C.hide(); if (view !== 'diary') D.hide(); if (view !== 'foodmap') photoMarks([]);
+  if (view !== 'cards') C.hide(); if (view !== 'diary') D.hide(); if (view !== 'live') L.hide(); if (view !== 'foodmap') photoMarks([]);
   visitedIds = D.visited();
   const f = filtered(); drawPois(f.l); drawMarks();
   const top = body.scrollTop;
-  ({ list: () => viewList(f), favs: viewFavs, park: viewPark, areas: viewAreas, poi: viewPoi, parkOne: viewParkOne, nav: viewNav, tour: viewTour, cards: () => C.show(toast), diary: () => D.show(), foodmap: viewFoodMap })[view]();
+  ({ list: () => viewList(f), favs: viewFavs, park: viewPark, areas: viewAreas, poi: viewPoi, parkOne: viewParkOne, nav: viewNav, tour: viewTour, cards: () => C.show(toast), diary: () => D.show(), live: () => L.show(), foodmap: viewFoodMap })[view]();
   body.scrollTop = top;
 }
 function go(v, s) { view = v; body.scrollTop = 0; if (s) sheet(s); render(); body.scrollTop = 0; }
@@ -221,9 +222,11 @@ function startRoute(target, name) {
   if (!pos) { locate(); }
   nav = { to: target, name, mode: nav?.mode || 'fuss', from: pos ? pos.p : null, live: !!pos, r: null };
   if (nav.from) calc(true); go('nav', 'mid');
+  navigator.wakeLock?.request('screen').then(l => { lock?.release?.(); lock = l; }).catch(() => {}); // Bildschirm bleibt an
 }
 function calc(fit) {
-  nav.r = O.route(graph(nav.mode), nav.from, nav.to); nav.step = 0; nav.left = nav.r.dist; nav.at = Date.now();
+  nav.r = O.route(graph(nav.mode), nav.from, nav.to); nav.alt = null; said = '';
+  if (!nav.r.error && nav.r.dist > 250) { const a = O.route(graph(nav.mode), nav.from, nav.to, new Set(nav.r.edges)), alt = nav.r.edges.filter(e => a.edges?.includes(e)).length; if (!a.error && alt < nav.r.edges.length * .8) nav.alt = a; } nav.step = 0; nav.left = nav.r.dist; nav.at = Date.now();
   if (nav.r.error) { drawRoute([]); return; }
   drawRoute([nav.r.coords]); if (fit) fitTo(nav.r.coords);
 }
@@ -242,19 +245,40 @@ function progress() {
   nav.left = left; const done = nav.r.dist - left; let sum = 0, k = 0;
   nav.r.steps.forEach((s, i) => { if (sum <= done + 5) k = i; sum += s.d; });
   nav.step = left < 25 ? nav.r.steps.length - 1 : Math.min(k, nav.r.steps.length - 2);
+  const nx = nav.r.steps[nav.step + 1], gap = nav.r.steps.slice(0, nav.step + 1).reduce((a, s) => a + s.d, 0) - done;
+  if (left < 25) speak('Ziel erreicht'); else if (nx && gap < (nav.mode === 'velo' ? 70 : 35)) speak(`In ${Math.max(10, Math.round(gap / 10) * 10)} Metern: ${nx.t}`);
 }
 function viewNav() {
   const { r, mode } = nav;
-  const head = `<button class="back" data-act="navEnd">‹ Route beenden</button><h1>${esc(nav.name)}</h1><div class="btns"><button class="btn ${mode === 'fuss' ? 'main' : ''}" data-mode="fuss" aria-pressed="${mode === 'fuss'}">Zu Fuss</button><button class="btn ${mode === 'velo' ? 'main' : ''}" data-mode="velo" aria-pressed="${mode === 'velo'}">Velo</button><button class="btn" data-act="pick">Start wählen</button></div>`;
+  const head = `<button class="back" data-act="navEnd">‹ Route beenden</button><h1>${esc(nav.name)}</h1><div class="btns"><button class="btn ${mode === 'fuss' ? 'main' : ''}" data-mode="fuss" aria-pressed="${mode === 'fuss'}">Zu Fuss</button><button class="btn ${mode === 'velo' ? 'main' : ''}" data-mode="velo" aria-pressed="${mode === 'velo'}">Velo</button><button class="btn" data-act="voice" aria-pressed="${voice}">Stimme ${voice ? 'an' : 'aus'}</button><button class="btn" data-act="pick">Start wählen</button></div>`;
   if (!r) { body.innerHTML = head + `<p>${pickStart ? 'Tippe auf der Karte auf deinen Startpunkt.' : 'Ich suche deinen Standort. Du kannst den Start auch auf der Karte antippen.'}</p>`; return; }
   if (r.error) { body.innerHTML = head + `<p>${ERR[r.error]}</p>`; return; }
-  body.innerHTML = head + `${pickStart ? '<p>Tippe auf der Karte auf deinen Startpunkt.</p>' : ''}<p><b>${Math.max(1, Math.round(nav.left / O.SPEED[mode]))} Min.</b> · ${fmtM(nav.left)}</p><ol class="steps">${r.steps.map((s, i) => `<li class="${nav.live && i === nav.step ? 'now' : ''}"><span>${esc(s.t)}</span><span class="mute">${s.d ? fmtM(s.d) : ''}</span></li>`).join('')}</ol><p class="mute">Achte auf Baustellen und Absperrungen, die kennt die App nicht.</p>`;
+  body.innerHTML = head + `${pickStart ? '<p>Tippe auf der Karte auf deinen Startpunkt.</p>' : ''}<p><b>${Math.max(1, Math.round(nav.left / O.SPEED[mode]))} Min.</b> · ${fmtM(nav.left)} · Ankunft ${new Date(Date.now() + nav.left / O.SPEED[mode] * 6e4).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' })}</p>${nav.alt ? `<button class="btn" data-act="alt">Andere Route: ${nav.alt.min} Min., ${fmtM(nav.alt.dist)}</button>` : ''}<ol class="steps">${r.steps.map((s, i) => `<li class="${nav.live && i === nav.step ? 'now' : ''}"><span>${esc(s.t)}</span><span class="mute">${s.d ? fmtM(s.d) : ''}</span></li>`).join('')}</ol><p class="mute">Achte auf Baustellen und Absperrungen, die kennt die App nicht.</p>`;
 }
 let legs = [];
 function viewTour() {
   const ok = legs.filter(l => l.r), sum = ok.reduce((a, l) => a + l.r.dist, 0);
   body.innerHTML = `<button class="back" data-go="favs">‹ Favoriten</button><h1>Food-Tour</h1><p><b>${ok.length} Stopps</b> · ${fmtM(sum)} · ${ok.reduce((a, l) => a + l.r.min, 0)} Min. zu Fuss ${pos ? 'ab deinem Standort' : 'ab der Kartenmitte'}</p>${legs.map((l, i) => l.r ? `<button class="row" data-poi="${esc(l.p.id)}"><span class="r">${l.r.min} Min.</span><b>${i + 1}. ${esc(l.p.n)}</b>${statusHtml(l.p)}</button>` : `<p>${esc(l.p.n)}: ${ERR[l.error]}</p>`).join('')}`;
 }
+
+// ---------- Regenradar ----------
+let radarT = 0;
+async function toggleRadar(on) {
+  clearInterval(radarT); $('#radar').hidden = !on; if (map.getLayer('radar')) { map.removeLayer('radar'); map.removeSource('radar'); }
+  if (!on) return; if (noMap) return toast('Dieser Browser kann die Karte nicht zeichnen.'); if (!navigator.onLine) { $('#radar').hidden = true; return toast('Das Regenradar braucht Internet.'); }
+  const W = 12.7, E = 14.1, S = 52.2, N = 52.85, m = (x, y) => [x * 111319.490793, Math.log(Math.tan((90 + y) * Math.PI / 360)) * 6378137], [a, b] = m(W, S), [c, d] = m(E, N);
+  try {
+    const r = await fetch(`https://maps.dwd.de/geoserver/dwd/wms?service=WMS&version=1.1.1&request=GetMap&layers=dwd:Niederschlagsradar&styles=&srs=EPSG:3857&bbox=${[a, b, c, d]}&width=700&height=${Math.round(700 * (d - b) / (c - a))}&format=image/png&transparent=true&t=${Math.floor(Date.now() / 3e5)}`, { signal: AbortSignal.timeout(20000) }), bl = await r.blob(); if (!r.ok || !bl.type.startsWith('image')) throw 0;
+    map.addSource('radar', { type: 'image', url: await new Promise(ok => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(bl); }), coordinates: [[W, N], [E, N], [E, S], [W, S]] }); map.addLayer({ id: 'radar', type: 'raster', source: 'radar', paint: { 'raster-opacity': .55 } }, 'route-c');
+    go('list', 'low'); follow = false; map.easeTo({ center: [13.4, 52.52], zoom: 10.3 }); $('#radar').textContent = `Regenradar ${new Date().toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' })} · DWD · ausblenden`;
+    radarT = setTimeout(() => { toggleRadar(false); toast('Das Regenradar ist nicht mehr aktuell und wurde ausgeblendet.'); }, 15 * 6e4);
+  } catch { $('#radar').hidden = true; toast('Das Regenradar lädt gerade nicht. Versuch es später nochmals.'); }
+}
+$('#radar').onclick = () => toggleRadar(false);
+
+// ---------- Stimme ----------
+let voice = false, said = '', lock = null;
+function speak(t) { if (!voice || !('speechSynthesis' in window) || t === said) return; said = t; const u = new SpeechSynthesisUtterance(t); u.lang = 'de-DE'; speechSynthesis.cancel(); speechSynthesis.speak(u); }
 
 // ---------- Standort ----------
 function gpsOff() { if (watch !== null) navigator.geolocation.clearWatch(watch); watch = null; pos = null; follow = false; if (nav) nav.live = false; $('#gps').classList.remove('on'); drawMarks(); render(); toast('Standort ist aus.'); }
@@ -275,8 +299,8 @@ function locate() {
 async function loadRemote() {
   try { const r = await fetch('data/index.json', { cache: 'no-store', signal: AbortSignal.timeout(10000) }); remote = r.ok ? await r.json() : null; } catch { remote = null; }
 }
-async function download(area) {
-  if (busy) return toast('Es lädt schon ein Stadtteil. Warte kurz.');
+async function download(area, quiet) {
+  if (busy) return quiet || toast('Es lädt schon ein Stadtteil. Warte kurz.');
   if (!navigator.onLine) return toast('Zum Laden brauchst du Internet.');
   busy = { id: area.id, t: 'Verbindung wird aufgebaut', f: .05 }; render();
   const say = (t, f = busy.f) => { busy.t = t; busy.f = f; if (view === 'areas') render(); };
@@ -287,27 +311,45 @@ async function download(area) {
     let blob = await r.blob(); say('Karte wird gespeichert', .85); const pack = await O.gunzipJson(blob);
     if (!pack.roads?.length) throw new Error('leer');
     blob = await O.gzip(JSON.stringify(pack));
-    await put('packs', area.id, { date: pack.date, blob, n: pack.pois.length });
-    navigator.storage?.persist?.(); busy = null; await loadPacks(); render();
+    await put('packs', area.id, { date: pack.date, blob, n: pack.pois.length, hash: remote[area.id].hash });
+    navigator.storage?.persist?.(); busy = null; if (quiet) return true; await loadPacks(); render();
     toast(`${area.name} ist jetzt offline verfügbar.`);
   } catch (e) {
-    busy = null; render();
+    busy = null; render(); if (quiet) return false;
     toast(e.name === 'QuotaExceededError' ? 'Nicht genug Speicher frei. Lösch einen Stadtteil oder mach Platz auf dem Handy.' : e.message === 'offline' ? 'Die Verbindung ist abgebrochen. Versuch es nochmals.' : 'Das Laden hat nicht geklappt, der Server antwortet nicht. Versuch es in ein paar Minuten nochmals.');
   }
 }
+// Aktualisiert geladene Stadtteile von selbst: im WLAN immer, über Mobilfunk nur mit Hinweis
+let syncing = false, lastSync = 0, told = false;
+async function autoSync() {
+  if (syncing || busy || !navigator.onLine || document.hidden || Date.now() - lastSync < 30 * 6e4 || !Object.keys(packs).length) return; syncing = true;
+  try {
+    await loadRemote(); if (!remote) return; lastSync = Date.now(); const c = navigator.connection, mobile = c && (c.type === 'cellular' || c.saveData); let n = 0;
+    for (const a of O.AREAS) {
+      const p = packs[a.id], r = remote[a.id]; if (!p || !r || r.date <= p.date) continue;
+      if (p.hash && p.hash === r.hash) { await put('packs', a.id, { ...(await get('packs', a.id)), date: r.date }); p.date = r.date; continue; } // nichts geändert, nichts laden
+      if (mobile) { if (!told) toast('Neue Karten verfügbar. Die App lädt sie im nächsten WLAN.'); told = true; return; }
+      if (nav) { lastSync = 0; return; } // nicht mitten in einer Route
+      if (await download(a, true)) n++;
+    }
+    await put('user', 'sync', Date.now()); syncAt = Date.now();
+    if (n && !nav) { await loadPacks(); if (!['cards', 'diary', 'live'].includes(view)) render(); toast(n === 1 ? 'Ein Stadtteil wurde aktualisiert.' : `${n} Stadtteile wurden aktualisiert.`); }
+  } catch { /* nächster Versuch später */ } finally { syncing = false; }
+}
+let syncAt = 0;
 async function loadPacks() {
   packs = {}; const all = [];
-  for (const a of O.AREAS) { const r = await get('packs', a.id); if (!r) continue; try { all.push(await O.gunzipJson(r.blob)); packs[a.id] = { date: r.date, bytes: r.blob.size, n: r.n }; } catch { /* beschädigt: wird als nicht geladen gezeigt */ } }
+  for (const a of O.AREAS) { const r = await get('packs', a.id); if (!r) continue; try { all.push(await O.gunzipJson(r.blob)); packs[a.id] = { hash: r.hash, date: r.date, bytes: r.blob.size, n: r.n }; } catch { /* beschädigt: wird als nicht geladen gezeigt */ } }
   data = O.mergePacks(all); streets = O.streetIndex(data.roads); graphs = {}; shownKey = '\0'; await loaded; drawBase(); chips();
 }
 let free = null;
 async function viewAreas() {
   const draw = () => {
     const total = Object.values(packs).reduce((a, p) => a + p.bytes, 0);
-    body.innerHTML = `<h1>Offline-Karten</h1><p class="mute">${total ? fmtB(total) + ' belegt' : 'Noch nichts geladen'}${free ? ' · ' + fmtB(free) + ' für die App verfügbar' : ''}</p>${O.AREAS.map(a => {
+    body.innerHTML = `<h1>Offline-Karten</h1><p class="mute">${total ? fmtB(total) + ' belegt' : 'Noch nichts geladen'}${free ? ' · ' + fmtB(free) + ' für die App verfügbar' : ''}${syncAt ? '<br>Zuletzt abgeglichen: ' + new Date(syncAt).toLocaleString('de-CH', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : ''}</p><p class="mute">Im WLAN hält die App geladene Stadtteile selbst aktuell. Lade nur, was du brauchst, dann startet sie schneller.</p>${O.AREAS.map(a => {
       const p = packs[a.id], r = remote?.[a.id], neu = p && r && r.date > p.date;
       return `<div class="area"><b>${a.name}</b><br><span class="mute">${p ? `${p.n} Lokale · ${fmtB(p.bytes)} · Stand ${fmtD(p.date)}` : r ? `${fmtB(r.bytes)} zum Laden` : 'Grösse steht nach dem Laden hier'}</span>${busy?.id === a.id ? `<div class="bar"><i style="width:${busy.f * 100}%"></i></div><p>${esc(busy.t)} …</p>` : `<div class="btns"><button class="btn ${p && !neu ? '' : 'main'}" data-load="${a.id}" ${busy ? 'disabled' : ''}>${p ? (neu ? 'Neue Daten laden' : 'Aktualisieren') : 'Laden'}</button>${p ? `<button class="btn red" data-del="${a.id}">Löschen</button>` : ''}</div>`}</div>`;
-    }).join('')}<h2>Datenschutz</h2><p>Dein Standort bleibt auf diesem Handy. Die App sendet ihn nirgendwohin und kennt weder Konto noch Werbung noch Statistik. Favoriten, Notizen, Tagebuch mit Fotos, Autostandort und Sammelkarten liegen nur im Speicher dieses Browsers.</p><p class="mute">Wer dein entsperrtes Handy in der Hand hat, kann sie sehen. Beim Laden der Karten sieht GitHub wie jede Website deine IP-Adresse.</p><div class="btns"><button class="btn red" data-act="wipe">Meine Daten löschen</button></div><p class="mute">Karten und Lokale: © OpenStreetMap-Mitwirkende, Lizenz ODbL.</p>`;
+    }).join('')}<h2>Datenschutz</h2><p>Dein Standort bleibt auf diesem Handy. Die App sendet ihn nirgendwohin und kennt weder Konto noch Werbung noch Statistik. Favoriten, Notizen, Tagebuch mit Fotos, Autostandort und Sammelkarten liegen nur im Speicher dieses Browsers.</p><p class="mute">Wer dein entsperrtes Handy in der Hand hat, kann sie sehen. Wetter und Verkehr fragt die App immer für ganz Berlin ab, bei Bus und Bahn nur die Haltestellen, die du eintippst. Diese Dienste und GitHub sehen wie jede Website deine IP-Adresse.</p><div class="btns"><button class="btn red" data-act="wipe">Meine Daten löschen</button></div><p class="mute">Karten und Lokale: © OpenStreetMap-Mitwirkende, Lizenz ODbL.</p>`;
   };
   draw(); const e = await navigator.storage?.estimate?.(); if (e && view === 'areas') { const f = e.quota - e.usage; if (f !== free) { free = f; const t = body.scrollTop; draw(); body.scrollTop = t; } }
 }
@@ -318,7 +360,7 @@ function chips() {
   const cs = Object.keys(count).filter(c => count[c] > 1 || O.CUISINES[c]).sort((a, b) => O.cuisineName(a).localeCompare(O.cuisineName(b), 'de'));
   const chip = (k, v, n, on) => `<button class="chip" data-f="${k}" data-v="${v}" aria-pressed="${on}">${n}</button>`;
   const left = $('#chips').scrollLeft;
-  $('#chips').innerHTML = `<button class="chip" data-act="favs">★ Favoriten</button>` + chip('open', '', 'Jetzt offen', flt.open) + `<select class="chip ${flt.cu ? 'on' : ''}" id="cu" aria-label="Küche"><option value="">Küche</option>${cs.map(c => `<option value="${esc(c)}" ${c === flt.cu ? 'selected' : ''}>${esc(O.cuisineName(c))} (${count[c]})</option>`).join('')}</select>` + [['restaurant', 'Restaurants'], ['fast_food', 'Imbiss'], ['cafe', 'Cafés'], ['bar', 'Bars']].map(([v, n]) => chip('kind', v, n, flt.kind === v)).join('') + chip('veg', '', 'Vegetarisch', flt.veg) + chip('vgn', '', 'Vegan', flt.vgn);
+  $('#chips').innerHTML = `<button class="chip" data-act="favs">★ Favoriten</button>` + chip('open', '', 'Jetzt offen', flt.open) + `<select class="chip ${flt.cu ? 'on' : ''}" id="cu" aria-label="Küche"><option value="">Küche</option>${cs.map(c => `<option value="${esc(c)}" ${c === flt.cu ? 'selected' : ''}>${esc(O.cuisineName(c))} (${count[c]})</option>`).join('')}</select>` + [['restaurant', 'Restaurants'], ['fast_food', 'Imbiss'], ['cafe', 'Cafés'], ['bar', 'Bars']].map(([v, n]) => chip('kind', v, n, flt.kind === v)).join('') + chip('veg', '', 'Vegetarisch', flt.veg) + chip('vgn', '', 'Vegan', flt.vgn) + chip('out', '', 'Terrasse', flt.out);
   $('#chips').scrollLeft = left;
   $('#cu').onchange = e => { flt.cu = e.target.value; chips(); go('list'); };
 }
@@ -333,7 +375,7 @@ const findPoi = id => data.pois.find(p => p.id === id) || user.places[id]?.p || 
 function openPlace(p, v) { cur = p; nav = null; drawRoute([]); go(v, 'mid'); follow = false; map.easeTo({ center: [p.x, p.y], zoom: Math.max(map.getZoom(), 16), offset: [0, -innerHeight * .15] }); }
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
-  if (d.go) { if (d.go !== 'poi') cur = null; nav = null; pickStart = null; drawRoute([]); if (d.go === 'areas' && navigator.onLine) loadRemote().then(() => view === 'areas' && render()); return go(d.go, d.go === 'areas' ? 'high' : 'mid'); }
+  if (d.go) { lock?.release?.(); lock = null; if (d.go !== 'poi') cur = null; nav = null; pickStart = null; drawRoute([]); if (d.go === 'areas' && navigator.onLine) loadRemote().then(() => view === 'areas' && render()); return go(d.go, d.go === 'areas' ? 'high' : 'mid'); }
   if (d.visit) { D.open(d.visit); return go('diary', 'mid'); }
   if (d.poi) return openPlace(findPoi(d.poi), 'poi');
   if (d.park) return openPlace(data.parks.find(p => p.id === d.park), 'parkOne');
@@ -349,7 +391,9 @@ document.addEventListener('click', e => {
     favs: () => go('favs', 'mid'),
     wipe: async () => { if (!confirm('Favoriten, Notizen, Tagebuch, Autostandort und alle Sammelkarten endgültig löschen? Die Karten von Berlin bleiben.')) return; await clear('user'); await clear('cards'); await clear('food'); D.reset(); user = { places: {}, car: null }; C.reset(); shownKey = '\0'; render(); toast('Alles Persönliche ist gelöscht.'); },
     pick: () => { pickStart = true; sheet('low'); toast('Tippe auf der Karte auf deinen Startpunkt.'); render(); },
-    navEnd: () => { nav = null; pickStart = null; drawRoute([]); go(cur ? (cur.k === 'parken' || cur.k === 'laden' ? 'parkOne' : 'poi') : 'list', 'mid'); },
+    voice: () => { voice = !voice; said = ''; if (voice) speak('Die Stimme ist an.'); else window.speechSynthesis?.cancel(); render(); },
+    alt: () => { const a = nav.r; nav.r = nav.alt; nav.alt = a; nav.step = 0; nav.left = nav.r.dist; nav.at = Date.now(); drawRoute([nav.r.coords]); fitTo(nav.r.coords); progress(); render(); },
+    navEnd: () => { lock?.release?.(); lock = null; window.speechSynthesis?.cancel(); nav = null; pickStart = null; drawRoute([]); go(cur ? (cur.k === 'parken' || cur.k === 'laden' ? 'parkOne' : 'poi') : 'list', 'mid'); },
     carHere: () => { const p = pos ? pos.p : map.getCenter().toArray(); user.car = { p, at: Date.now() }; saveUser(); render(); toast(pos ? 'Parkplatz an deinem Standort gespeichert.' : 'Parkplatz in der Kartenmitte gespeichert, weil dein Standort noch nicht bekannt ist.'); },
     carOff: () => { user.car = null; saveUser(); render(); },
     toCar: () => { cur = null; startRoute(user.car.p, 'Mein Auto'); },
@@ -357,6 +401,7 @@ document.addEventListener('click', e => {
   })[d.act]?.();
 });
 $('#gps').onclick = () => pos && follow ? gpsOff() : locate();
+map.on('error', e => toast('Die Karte meldet einen Fehler: ' + (e.error?.message || 'unbekannt').slice(0, 90)));
 map.on('dragstart', () => { follow = false; });
 map.on('moveend', () => { if (!pos && (view === 'list' || view === 'park')) render(); });
 map.on('click', e => {
@@ -387,4 +432,7 @@ async function toJpeg(b) { const i = await createImageBitmap(b), c = Object.assi
 await D.load().catch(() => {}); await loadPacks(); render();
 if (noMap) toast('Dieser Browser kann die Karte nicht zeichnen. Suche und Wegbeschreibung gehen trotzdem. Am besten Chrome aktualisieren.');
 import('./opening_hours.js').then(m => { OH = m.default; if (['list', 'poi', 'favs'].includes(view) && document.activeElement?.id !== 'note') render(); });
-if (navigator.onLine) loadRemote().then(() => { if (view === 'areas') render(); if (remote && Object.entries(packs).some(([k, p]) => remote[k]?.date > p.date)) toast('Neue Karten verfügbar. Lade sie unter „Offline“.'); });
+syncAt = await get('user', 'sync') || 0;
+L.setup({ radar: () => toggleRadar(true) });
+$('#wx').onclick = () => { cur = null; go('live', 'mid'); $('#live').scrollTop = 0; };
+setTimeout(autoSync, 4000); addEventListener('online', () => setTimeout(autoSync, 3000)); document.addEventListener('visibilitychange', autoSync); navigator.connection?.addEventListener?.('change', () => { lastSync = 0; autoSync(); }); setInterval(autoSync, 10 * 6e4);

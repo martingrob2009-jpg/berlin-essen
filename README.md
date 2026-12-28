@@ -10,7 +10,7 @@ Web-App fürs Handy: Karte, Lokale, Routen zu Fuss und mit dem Velo, Parkplätze
 4. Prüfen, ob `.github/workflows/deploy.yml` dabei ist. Der Ordner beginnt mit einem Punkt und ist am Mac und unter Linux versteckt. Fehlt er: Add file > Create new file, als Namen `.github/workflows/deploy.yml` eintippen und den Inhalt der Datei einfügen.
 5. Unter **Actions** warten, bis der Lauf grün ist. Die Adresse steht dann im Lauf und unter Settings > Pages.
 
-Der Lauf holt die Berlin-Daten bei Geofabrik und wiederholt das jeden Montag. Klappt der Datenschritt nicht, bleibt die bisherige Fassung online.
+Der Lauf holt die Berlin-Daten bei Geofabrik und wiederholt das jede Nacht. Klappt der Datenschritt nicht, bleibt die bisherige Fassung online.
 
 ## Aufs Handy
 
@@ -20,7 +20,11 @@ Der Lauf holt die Berlin-Daten bei Geofabrik und wiederholt das jeden Montag. Kl
 
 ## Datenschutz
 
-Der Standort wird nur auf dem Handy benutzt und nie gesendet. Eine Sicherheitsregel in `index.html` (Content-Security-Policy) lässt nur Verbindungen zur eigenen Adresse und zu Open Food Facts zu. Dorthin geht nur die Nummer eines Strichcodes, wenn man einen fotografiert. Aus Fotos werden Kameradaten wie GPS entfernt.
+Der Standort wird nur auf dem Handy benutzt und nie gesendet. Eine Sicherheitsregel in `index.html` (Content-Security-Policy) lässt nur Verbindungen zur eigenen Adresse, zu den Live-Diensten unten und zu Open Food Facts zu. Dorthin geht nur die Nummer eines Strichcodes, wenn man einen fotografiert. Aus Fotos werden Kameradaten wie GPS entfernt.
+
+## Live-Daten
+
+Wetter von Open-Meteo, Warnungen und Regenradar vom Deutschen Wetterdienst, Bus und Bahn vom VBB über transport.rest, Autobahnmeldungen der Autobahn GmbH. Alle ohne Schlüssel. Ältere Daten sind als „nicht live“ markiert oder ausgeblendet. Die freie Berliner Verkehrsdatei (api.viz.berlin.de) steht seit Juli 2025 still und wird deshalb nicht benutzt.
 
 ## Food-Tagebuch
 
@@ -39,3 +43,5 @@ Foto machen, Umriss anpassen, Angaben prüfen, speichern. Karten lassen sich als
 ## Anpassen
 
 Stadtteile stehen oben in `osm.js` bei `AREAS`. Liegt ein neuer Ausschnitt ausserhalb, auch die Zahlen bei `osmium extract` in `deploy.yml` vergrössern. Nach Änderungen an der App in `sw.js` die `VERSION` erhöhen, sonst zeigt das Handy die alte Fassung.
+
+`drinks.json` enthält Dosen mit Strichcode aus Open Food Facts (ODbL). Neu erzeugen: `node tools/build-drinks.mjs`.

@@ -8,6 +8,11 @@ export const AREAS = [
   { id: 'moabit', name: 'Moabit und Hansaviertel', bbox: [52.5150, 13.3080, 52.5425, 13.3760] },
   { id: 'wedding', name: 'Wedding', bbox: [52.5380, 13.3080, 52.5660, 13.3740] },
   { id: 'gesundbrunnen', name: 'Gesundbrunnen', bbox: [52.5370, 13.3640, 52.5630, 13.4070] },
+  { id: 'kreuzberg', name: 'Kreuzberg', bbox: [52.4835, 13.3680, 52.5100, 13.4500] },
+  { id: 'charlottenburg', name: 'Charlottenburg', bbox: [52.4930, 13.2750, 52.5300, 13.3350] },
+  { id: 'prenzlauerberg', name: 'Prenzlauer Berg', bbox: [52.5240, 13.4010, 52.5560, 13.4720] },
+  { id: 'friedrichshain', name: 'Friedrichshain', bbox: [52.5000, 13.4180, 52.5310, 13.4770] },
+  { id: 'schoeneberg', name: 'Schöneberg', bbox: [52.4720, 13.3330, 52.5040, 13.3780] },
 ];
 
 const FOOD = ['restaurant', 'fast_food', 'cafe', 'bar', 'pub', 'biergarten', 'food_court', 'ice_cream'];
@@ -253,7 +258,7 @@ class Heap {
   }
 }
 
-export function route(g, from, to) {
+export function route(g, from, to, avoid = null) {
   const min = Math.min(200, Math.max(0, ...g.size));
   const s = snap(g, from, min), z = snap(g, to, min);
   if (!s || !z) return { error: 'leer' };
@@ -277,7 +282,7 @@ export function route(g, from, to) {
       for (let j = start[u]; j < start[u + 1]; j++) {
         const e = adj[j], fwd = ea[e] === u;
         if (one[e] && (one[e] === 1) !== fwd) continue;
-        const v = fwd ? eb[e] : ea[e], c = dist[u] + cost[e];
+        const v = fwd ? eb[e] : ea[e], c = dist[u] + cost[e] * (avoid?.has(e) ? 1.8 : 1);
         if (c < dist[v]) { dist[v] = c; prev[v] = e; heap.push(c + meters(pts[v], z.p), v); }
       }
     }
@@ -289,7 +294,7 @@ export function route(g, from, to) {
   const coords = [s.p, ...nodes.map(i => pts[i]), z.p];
   let total = 0; const seg = [];
   for (let i = 1; i < coords.length; i++) { const d = meters(coords[i - 1], coords[i]); seg.push(d); total += d; }
-  return { coords, dist: total, min: Math.max(1, Math.round(total / SPEED[g.mode])), steps: describe(g, coords, edges, seg), gapStart: s.d, gapEnd: z.d };
+  return { coords, edges, dist: total, min: Math.max(1, Math.round(total / SPEED[g.mode])), steps: describe(g, coords, edges, seg), gapStart: s.d, gapEnd: z.d };
 }
 
 const COMPASS = ['Norden', 'Nordosten', 'Osten', 'Südosten', 'Süden', 'Südwesten', 'Westen', 'Nordwesten'];

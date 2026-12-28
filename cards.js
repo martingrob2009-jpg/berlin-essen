@@ -96,7 +96,7 @@ export function findDuplicate(card, list) {
   if (dish(card)) return null; list = list.filter(c => !dish(c));
   for (const c of list) {
     if (c.id === card.id) continue;
-    if (card.code && c.code === card.code) return [c, 'gleicher Strichcode'];
+    if (card.code && plain(c.code) === plain(card.code)) return [c, 'gleicher Strichcode'];
     if (norm(card.name) && norm(c.marke) === norm(card.marke) && norm(c.name) === norm(card.name) && (!card.ml || !c.ml || norm(c.ml) === norm(card.ml)) && (!norm(card.land) || !norm(c.land) || norm(c.land) === norm(card.land))) return [c, 'gleiche Marke und Sorte'];
   }
   for (const c of list) {
@@ -106,14 +106,40 @@ export function findDuplicate(card, list) {
   return null;
 }
 
+// ---------- Dosenliste ----------
+// Liste echter Dosen mit Strichcode, liegt in der App und geht offline
+let cat = null;
+const catalog = async () => cat ||= await fetch('drinks.json').then(r => r.json()).then(j => j.items).catch(() => []);
+// bekannte Monster-Sorten nach Dosenfarbe, als Vorschlag wenn kein Strichcode da ist
+const TONES = { Schwarz: ['Original', 'Zero Sugar', 'Nitro Super Dry'], Grün: ['Original', 'Ultra Paradise', 'Aussie Lemonade'], Weiss: ['Ultra White'], Silber: ['Ultra White'], Rot: ['Ultra Red', 'Ultra Watermelon', 'Assault'], Violett: ['Ultra Violet'], Pink: ['Ultra Rosá', 'Ultra Strawberry Dreams', 'Pipeline Punch'], Blau: ['Mango Loco', 'Ultra Blue', 'Ultra Fiesta Mango'], Türkis: ['Pacific Punch', 'Ultra Blue'], Gelb: ['Ultra Gold', 'The Doctor'], Orange: ['Khaotic', 'Ultra Peachy Keen', 'Ultra Sunrise'] };
+const isMonster = c => norm(c.marke).startsWith('monster');
+const plain = s => String(s || '').replace(/^0+/, '');
+
 // ---------- Strichcode ----------
 const canScan = 'BarcodeDetector' in window;
 async function scan(img) {
   if (!canScan) return null;
-  try { const r = await new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] }).detect(img); return r[0]?.rawValue || null; } catch { return null; }
+  const det = new BarcodeDetector({ formats: FORMATS });
+  // gerade, gedreht und vergrössert versuchen, gebogene Dosen sind schwer zu lesen
+  for (const t of [0, 1, 2]) try {
+    let c = img; if (t === 1) { c = canvas(img.height, img.width); const x = c.getContext('2d'); x.translate(c.width, 0); x.rotate(Math.PI / 2); x.drawImage(img, 0, 0); }
+    if (t === 2) { c = canvas(1400, 1400 * img.height / img.width); c.getContext('2d').drawImage(img, img.width * .2, img.height * .2, img.width * .6, img.height * .6, 0, 0, c.width, c.height); }
+    const r = await det.detect(c); if (r[0]?.rawValue) return r[0].rawValue;
+  } catch { return null; }
+  return null;
+}
+const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e'];
+// Live-Scanner: Kamera läuft, bis ein Code gelesen ist
+async function liveScan() {
+  let st; try { st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 } }, audio: false }); } catch { return say('Die Kamera ist gesperrt. Erlaub sie in den Browser-Einstellungen für diese Seite.'); }
+  const o = document.createElement('div'); o.className = 'scan'; o.innerHTML = '<video playsinline muted></video><p>Halt den Strichcode in den Rahmen</p><i></i><button class="btn">Abbrechen</button>'; document.body.append(o);
+  const v = o.querySelector('video'); v.srcObject = st; await v.play().catch(() => {}); let on = true; const stop = () => { on = false; st.getTracks().forEach(t => t.stop()); o.remove(); document.removeEventListener('visibilitychange', stop); }; o.querySelector('button').onclick = stop; document.addEventListener('visibilitychange', stop);
+  const det = new BarcodeDetector({ formats: FORMATS }); let last = '';
+  while (on) { try { const r = await det.detect(v), c = r[0]?.rawValue; if (c && c === last) { stop(); navigator.vibrate?.(60); keepForm(); dirty = true; return useCode(c); } last = c || last; } catch { /* Bild noch nicht bereit */ } await new Promise(r => setTimeout(r, 160)); }
 }
 async function lookup(code) {
-  const own = cards.find(c => c.code === code); if (own) return { marke: own.marke, name: own.name, ml: own.ml, land: own.land };
+  const own = cards.find(c => c.code && plain(c.code) === plain(code)); if (own) return { marke: own.marke, name: own.name, ml: own.ml, land: own.land };
+  const hit = (await catalog()).find(x => x[0] === plain(code)); if (hit) return { marke: hit[1], name: hit[2], ml: hit[3], land: hit[4] };
   if (!navigator.onLine) return null;
   try {
     const r = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json?fields=brands,product_name,product_name_de,quantity`, { signal: AbortSignal.timeout(12000), credentials: 'omit', referrerPolicy: 'no-referrer' });
@@ -243,13 +269,20 @@ function keepForm() { const f = $('#cf'); if (f) for (const e of f.elements) if 
 function viewEdit() {
   freeUrls(); const c = cur, inp = (n, l, o = '') => `<label class="f">${l}<input name="${n}" value="${esc(c[n])}" autocomplete="off" ${o}></label>`;
   box.innerHTML = `<button class="back" data-c="cancel">‹ ${c.neu ? 'Verwerfen' : 'Zurück'}</button><div id="prev"></div><h2>Layout</h2><div class="chips">${Object.entries(LAYOUTS).map(([k, v]) => chip('layout', k, v, c.layout === k)).join('')}</div><h2>Effekt</h2><div class="chips">${Object.entries(EFFECTS).map(([k, v]) => chip('effekt', k, v, c.effekt === k)).join('')}</div><h2>Kartenfarbe</h2><div class="dots">${Object.entries(COLORS).map(([k, v]) => `<button data-c="farbe" data-v="${k}" aria-label="${k}" aria-pressed="${c.farbe === k}" style="background:${v}"></button>`).join('')}</div>
-  <h2>Angaben</h2>${dish(c) ? '' : `<label class="btn file">${canScan ? 'Strichcode fotografieren' : 'Strichcode geht in diesem Browser nicht'}<input type="file" accept="image/*" capture="environment" data-in="code" ${canScan ? '' : 'disabled'}></label><p class="mute">Der Strichcode füllt Marke und Sorte aus. Dafür geht nur die Nummer an Open Food Facts, nie dein Foto oder Standort.</p>`}
-  <form id="cf">${Object.entries(LABEL[dish(c) ? 'gericht' : 'dose']).map(([k, l]) => inp(k, l, dish(c) ? '' : { marke: 'list="lb"', land: 'list="ll"', ml: 'list="ls"' }[k] || '')).join('')}${dish(c) ? '' : inp('code', 'Strichcode', 'inputmode="numeric"') + inp('anzahl', 'Anzahl', 'type="number" min="1" inputmode="numeric"')}<label class="f">Notiz<textarea name="notiz">${esc(c.notiz)}</textarea></label></form>
-  <datalist id="lb">${BRANDS.map(b => `<option value="${esc(b)}">`).join('')}</datalist><datalist id="ls">${SIZES.map(b => `<option value="${b}">`).join('')}</datalist><datalist id="ll">${['Deutschland', 'Schweiz', 'Österreich', 'Polen', 'USA', 'Japan', 'Niederlande', 'Grossbritannien', 'Irland', 'Italien', 'Spanien', 'Frankreich', 'Mexiko'].map(b => `<option value="${b}">`).join('')}</datalist>
+  <h2>Angaben</h2>${dish(c) ? '' : `<div class="btns">${canScan && navigator.mediaDevices ? '<button class="btn main" data-c="live">Strichcode scannen</button>' : ''}<label class="btn file">${canScan ? 'Strichcode fotografieren' : 'Strichcode geht in diesem Browser nicht'}<input type="file" accept="image/*" capture="environment" data-in="code" ${canScan ? '' : 'disabled'}></label></div><p class="mute">Der Strichcode füllt Marke und Sorte aus, bei vielen Monster-Dosen auch offline. Ist die Dose nicht in der Liste, geht nur die Nummer an Open Food Facts, nie dein Foto oder Standort.</p>`}
+  <form id="cf">${Object.entries(LABEL[dish(c) ? 'gericht' : 'dose']).map(([k, l]) => inp(k, l, dish(c) ? '' : { marke: 'list="lb"', name: 'list="ln"', land: 'list="ll"', ml: 'list="ls"' }[k] || '')).join('')}${dish(c) ? '' : inp('code', 'Strichcode', 'inputmode="numeric"') + inp('anzahl', 'Anzahl', 'type="number" min="1" inputmode="numeric"')}<label class="f">Notiz<textarea name="notiz">${esc(c.notiz)}</textarea></label></form>
+  <div class="chips" id="sorts"></div><datalist id="ln"></datalist><datalist id="lb">${BRANDS.map(b => `<option value="${esc(b)}">`).join('')}</datalist><datalist id="ls">${SIZES.map(b => `<option value="${b}">`).join('')}</datalist><datalist id="ll">${['Deutschland', 'Schweiz', 'Österreich', 'Polen', 'USA', 'Japan', 'Niederlande', 'Grossbritannien', 'Irland', 'Italien', 'Spanien', 'Frankreich', 'Mexiko'].map(b => `<option value="${b}">`).join('')}</datalist>
   <h2>Weitere Fotos</h2><div class="extra">${(c.extra || []).map((b, i) => `<span><img src="${url(b)}" alt="Foto ${i + 1}"><button data-c="xdel" data-v="${i}" aria-label="Foto ${i + 1} löschen">×</button></span>`).join('')}</div><label class="btn file">Foto hinzufügen<input type="file" accept="image/*" data-in="extra"></label>
   <div id="dup"></div><div class="btns end"><button class="btn main" data-c="save">${c.neu ? 'In die Sammlung' : 'Speichern'}</button>${c.neu ? '' : '<button class="btn" data-c="export">Als Bild</button><button class="btn red" data-c="del">Löschen</button>'}</div>`;
-  $('#cf').onsubmit = e => e.preventDefault(); $('#cf').oninput = () => { dirty = true; keepForm(); preview(); };
+  $('#cf').onsubmit = e => e.preventDefault(); $('#cf').oninput = () => { dirty = true; keepForm(); preview(); sorts(); }; sorts();
   tilt($('#prev')); preview();
+}
+
+async function sorts() {
+  if (dish(cur)) return; const me = cur, l = await catalog(); if (me !== cur || !$('#sorts')) return;
+  const names = [...new Set(l.filter(x => !cur.marke || norm(x[1]) === norm(cur.marke)).map(x => x[2]))]; $('#ln').innerHTML = names.slice(0, 400).map(n => `<option value="${esc(n)}">`).join('');
+  const tips = !cur.name && (isMonster(cur) || !cur.marke) ? [...new Set((cur.farben || []).flatMap(f => TONES[f] || []))].slice(0, 7) : [];
+  $('#sorts').innerHTML = tips.length ? `<span class="mute">Monster? Nach Farbe:</span>${tips.map(t => chip('sort', t, t, false)).join('')}` : '';
 }
 
 // Holo-Glanz folgt dem Finger
@@ -294,6 +327,8 @@ box.addEventListener('click', async e => {
   if (['layout', 'effekt', 'farbe'].includes(a)) { keepForm(); cur[a] = v; dirty = true; b.parentNode.querySelectorAll('[data-c]').forEach(x => x.setAttribute('aria-pressed', x === b)); return preview(); }
   if (a === 'plus') { const c = cards.find(k => k.id === v); c.anzahl = (c.anzahl || 1) + 1; c.upd = Date.now(); await put('cards', c.id, c); done(); return say(`Gezählt: Du hast jetzt ${c.anzahl} davon.`); }
   if (a === 'xdel') { keepForm(); cur.extra = cur.extra.filter((_, i) => i !== +v); dirty = true; return show(); }
+  if (a === 'live') return liveScan();
+  if (a === 'sort') { keepForm(); cur.name = v; cur.marke ||= 'Monster Energy'; dirty = true; return show(); }
   if (a === 'save') return save(); if (a === 'export') return exportCard();
   if (a === 'del' && confirm('Diese Karte endgültig löschen?')) { await del('cards', cur.id); cards = cards.filter(c => c.id !== cur.id); done(); }
 });

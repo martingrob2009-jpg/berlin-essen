@@ -2,6 +2,7 @@
 // Aufruf: node tools/build-data.mjs berlin.osm [Datum]
 import { createReadStream, mkdirSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
+import { createHash } from 'node:crypto';
 import { gzipSync, createGunzip } from 'node:zlib';
 import { AREAS, toPack } from '../osm.js';
 
@@ -54,7 +55,7 @@ if (process.argv[1]?.endsWith('build-data.mjs')) {
     if (!pack.pois.length || !pack.roads.length) throw new Error(`Keine Daten für ${area.name}`);
     const gz = gzipSync(JSON.stringify(pack), { level: 9 });
     writeFileSync(`data/${area.id}.json.gz`, gz);
-    index[area.id] = { date, bytes: gz.length };
+    index[area.id] = { date, bytes: gz.length, hash: createHash('sha1').update(JSON.stringify({ ...pack, date: 0 })).digest('hex').slice(0, 16) };
     console.log(area.name, pack.pois.length, 'Lokale', pack.roads.length, 'Wege', (gz.length / 1e6).toFixed(1), 'MB');
   }
   writeFileSync('data/index.json', JSON.stringify(index));

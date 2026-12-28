@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' https://world.openfoodfacts.org; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' data: https://world.openfoodfacts.org https://api.open-meteo.com https://api.brightsky.dev https://v6.bvg.transport.rest https://verkehr.autobahn.de https://maps.dwd.de; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Berlin offline essen</title>
@@ -20,11 +20,14 @@
   <div class="searchbar">
     <input id="q" type="search" placeholder="Lokal, Gericht oder Strasse" autocomplete="off" aria-label="Suche" enterkeyhint="search">
     <span id="net" role="status"></span>
+    <button id="wx" aria-label="Wetter, Bus und Bahn, Verkehr" hidden></button>
   </div>
   <div id="chips" role="group" aria-label="Filter"></div>
 </header>
 <button id="gps" class="round" aria-label="Mein Standort"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
 <section id="sheet" aria-live="polite"><button id="grip" aria-label="Fenster grösser oder kleiner"></button><div id="body"></div></section>
+<button id="radar" hidden></button>
+<section id="live" aria-label="Live-Daten" hidden></section>
 <section id="diary" aria-label="Food-Tagebuch" hidden></section>
 <section id="cards" aria-label="Sammelkarten" hidden></section>
 <nav id="nav">
