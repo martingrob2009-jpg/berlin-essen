@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Berlin offline essen</title>
 <meta name="description" content="Offline-Karte für Berlin mit Restaurants, Routen, Parkplätzen, Food-Tagebuch und Sammelkarten">
-<meta name="theme-color" content="#1c3a34">
+<meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -18,24 +18,28 @@
 <div id="map" aria-label="Karte von Berlin"></div>
 <header id="top">
   <div class="searchbar">
-    <input id="q" type="search" placeholder="Lokal, Gericht oder Strasse" autocomplete="off" aria-label="Suche" enterkeyhint="search">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 30S5 20.5 5 12.5a11 11 0 0 1 22 0C27 20.5 16 30 16 30z" fill="#ffd21f"/><path d="M12.5 7v4a2 2 0 0 0 4 0V7M14.5 7v11M20.5 18V7c-2 1-2.500 3.500-2.500 6h2.500" fill="none" stroke="#23265a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <input id="q" type="search" placeholder="Wohin in Berlin?" autocomplete="off" aria-label="Suche nach Lokal, Gericht, Laden oder Strasse" enterkeyhint="search">
     <span id="net" role="status"></span>
     <button id="wx" aria-label="Wetter, Bus und Bahn, Verkehr" hidden></button>
   </div>
-  <div id="chips" role="group" aria-label="Filter"></div>
+  <div id="cats" role="group" aria-label="Bereich"></div>
 </header>
+<button id="layers" class="round" data-ic="ebenen" aria-label="Karte einstellen"></button>
+<section id="menu" hidden></section>
+<button id="dice" class="round" data-ic="wuerfel" aria-label="Zufälliger Vorschlag"></button>
 <button id="gps" class="round" aria-label="Mein Standort"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
-<section id="sheet" aria-live="polite"><button id="grip" aria-label="Fenster grösser oder kleiner"></button><div id="body"></div></section>
+<section id="sheet" aria-live="polite"><button id="grip" aria-label="Fenster grösser oder kleiner"></button><div id="filters" hidden><div id="chips" role="group" aria-label="Filter"></div></div><div id="body"></div></section>
 <button id="radar" hidden></button>
 <section id="live" aria-label="Live-Daten" hidden></section>
 <section id="diary" aria-label="Food-Tagebuch" hidden></section>
 <section id="cards" aria-label="Sammelkarten" hidden></section>
 <nav id="nav">
-  <button data-go="list">Lokale</button>
-  <button data-go="diary">Tagebuch</button>
-  <button data-go="park">Parken</button>
-  <button data-go="cards">Karten</button>
-  <button data-go="areas">Offline</button>
+  <button data-go="list" data-ic="pin">Orte</button>
+  <button data-go="diary" data-ic="buch">Tagebuch</button>
+  <button data-go="park" data-ic="parken">Parken</button>
+  <button data-go="cards" data-ic="karten">Karten</button>
+  <button data-go="areas" data-ic="laden">Offline</button>
 </nav>
 <div id="toast" role="alert"></div>
 <script type="module" src="app.js"></script>

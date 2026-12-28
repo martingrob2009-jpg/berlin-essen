@@ -1,6 +1,6 @@
 # Berlin offline essen
 
-Web-App fürs Handy: Karte, Lokale, Routen zu Fuss und mit dem Velo, Parkplätze, Favoriten, Notizen und Food-Touren. Nach dem ersten Laden braucht sie kein Internet, kein Konto und keinen API-Schlüssel.
+Web-App fürs Handy: Karte mit Tag- und Nachtansicht, Lokale, Aktivitäten, Läden, Routen zu Fuss, mit dem Velo und dem Auto, Parkplätze, Tagebuch, Sammelkarten und Live-Daten. Nach dem ersten Laden braucht sie kein Internet, kein Konto und keinen API-Schlüssel.
 
 ## Gratis veröffentlichen (am Laptop)
 
@@ -36,7 +36,7 @@ Foto machen, Umriss anpassen, Angaben prüfen, speichern. Karten lassen sich als
 
 ## Was die App nicht weiss
 
-- Bewertungen, Fotos, Speisekarten und Essenspreise gibt es in OpenStreetMap nicht. Die Suche nach Gerichten geht deshalb über die Küche.
+- Bewertungen, Fotos, Speisekarten und die meisten Preise gibt es in OpenStreetMap nicht. Die Suche nach Gerichten geht deshalb über die Küche.
 - Öffnungszeiten, Parkgebühren und Einfahrtshöhen sind lückenhaft und können veraltet sein.
 - Die Autonavigation rechnet offline mit Einbahnstrassen, Abbiegeverboten und Tempolimits aus OpenStreetMap. Verbote über mehrere Strassenstücke, zeitabhängige Regeln, Staus und neue Sperrungen kennt sie nicht.
 
@@ -45,3 +45,5 @@ Foto machen, Umriss anpassen, Angaben prüfen, speichern. Karten lassen sich als
 Stadtteile stehen oben in `osm.js` bei `AREAS`. Liegt ein neuer Ausschnitt ausserhalb, auch die Zahlen bei `osmium extract` in `deploy.yml` vergrössern. Nach Änderungen an der App in `sw.js` die `VERSION` erhöhen, sonst zeigt das Handy die alte Fassung.
 
 `drinks.json` enthält Dosen mit Strichcode aus Open Food Facts (ODbL). Neu erzeugen: `node tools/build-drinks.mjs`.
+
+Tipps mit geprüften Preisen stehen in `tools/tips.json`, jeder mit Stand und Quelle. Preise mit „ca.“ in der App sind Richtwerte nach Küche.

@@ -16,6 +16,25 @@ export const AREAS = [
 ];
 
 const FOOD = ['restaurant', 'fast_food', 'cafe', 'bar', 'pub', 'biergarten', 'food_court', 'ice_cream'];
+// Orte zum Machen und Einkaufen: OSM-Merkmal → Art. Untergruppen stehen in GROUPS.
+const DO = { museum: 1, zoo: 1, aquarium: 1, theme_park: 1, viewpoint: 1, attraction: 1, cinema: 1, theatre: 1, planetarium: 1, escape_game: 1, trampoline_park: 1, bowling_alley: 1, amusement_arcade: 'arcade', adult_gaming_centre: 0, ice_rink: 1, miniature_golf: 1, water_park: 1 };
+const SHOPS = ['mall', 'department_store', 'clothes', 'shoes', 'second_hand', 'charity', 'gift', 'books', 'electronics', 'computer', 'video_games', 'games', 'toys', 'sports', 'outdoor', 'bicycle', 'music', 'musical_instrument', 'supermarket', 'chocolate', 'confectionery', 'bag', 'jewelry', 'watches', 'perfumery', 'cosmetics', 'interior_decoration', 'anime', 'collector', 'mobile_phone'];
+export const GROUPS = {
+  machen: { action: ['Action', ['escape_game', 'trampoline_park', 'bowling_alley', 'arcade', 'miniature_golf', 'climbing', 'karting', 'laser_tag', 'erlebnis', 'theme_park']], museum: ['Museen', ['museum', 'planetarium']], show: ['Kino und Shows', ['cinema', 'theatre']], sehen: ['Ansehen', ['attraction', 'viewpoint', 'zoo', 'aquarium']], eis: ['Eis und Baden', ['ice_rink', 'water_park', 'swimming']] },
+  kaufen: { center: ['Shoppingcenter', ['mall', 'department_store']], mode: ['Kleider und Schuhe', ['clothes', 'shoes', 'bag', 'jewelry', 'watches']], vintage: ['Vintage', ['second_hand', 'charity']], technik: ['Technik und Games', ['electronics', 'computer', 'video_games', 'games', 'mobile_phone', 'music', 'musical_instrument']], sport: ['Sport und Velo', ['sports', 'outdoor', 'bicycle']], souvenir: ['Geschenke', ['gift', 'books', 'toys', 'anime', 'collector', 'perfumery', 'cosmetics', 'interior_decoration']], snack: ['Supermarkt und Süsses', ['supermarket', 'chocolate', 'confectionery']], markt: ['Märkte', ['marketplace']] },
+};
+function placeKind(t) {
+  if (t['disused:amenity'] || t.abandoned === 'yes') return null;
+  if (FOOD.includes(t.amenity)) return ['', t.amenity];
+  if (t.amenity === 'marketplace') return ['kaufen', 'marketplace'];
+  if (SHOPS.includes(t.shop)) return ['kaufen', t.shop];
+  const sp = (t.sport || '').split(';');
+  if (t.leisure === 'laser_tag' || sp.includes('laser_tag')) return ['machen', 'laser_tag'];
+  if (/^(sports_centre|sports_hall)$/.test(t.leisure || '')) { if (sp.includes('climbing') || t.climbing) return ['machen', 'climbing']; if (sp.includes('karting')) return ['machen', 'karting']; if (sp.includes('swimming')) return ['machen', 'swimming']; if (sp.includes('trampoline')) return ['machen', 'trampoline_park']; if (sp.some(s => /bowling|10pin/.test(s))) return ['machen', 'bowling_alley']; }
+  for (const v of [t.leisure, t.amenity, t.tourism]) if (DO[v]) { if (v === 'attraction' && !t.wikidata && !t.wikipedia) return null; return ['machen', DO[v] === 1 ? v : DO[v]]; }
+  return null;
+}
+
 const GREEN_LANDUSE = ['grass', 'forest', 'meadow', 'recreation_ground', 'cemetery', 'village_green', 'allotments'];
 const GREEN_LEISURE = ['park', 'garden', 'playground', 'pitch', 'golf_course', 'nature_reserve'];
 const ROADS = {
@@ -129,10 +148,13 @@ function areaKind(t) {
 
 const yes = v => v === 'yes' || v === 'only';
 
-function toPoi(e, t, pt) {
-  const p = { id: e.type[0] + e.id, n: t.name || t.brand || '', k: t.amenity, x: r6(pt[0]), y: r6(pt[1]) };
+function toPoi(e, t, pt, [g, k]) {
+  const p = { id: e.type[0] + e.id, n: t.name || t.brand || '', k, x: r6(pt[0]), y: r6(pt[1]) };
   const put = (k, v) => { if (v) p[k] = v; };
   put('cu', t.cuisine && t.cuisine.toLowerCase().split(/[;,]/).map(s => s.trim().replace(/ /g, '_')).filter(Boolean).map(s => ALIAS[s] || s).filter((s, i, a) => a.indexOf(s) === i));
+  put('g', g);
+  put('ayce', (t.all_you_can_eat === 'yes' || t.buffet === 'yes' || (!g && /all.you.can.eat|running sushi|\bbuffet\b/i.test(t.name || ''))) && 1);
+  if (g === 'machen' && t.fee === 'no') p.pr = 0;
   put('oh', t.opening_hours);
   put('tel', t['contact:phone'] || t.phone);
   put('web', t['contact:website'] || t.website);
@@ -148,15 +170,15 @@ function toPoi(e, t, pt) {
 }
 
 export function toPack(elements, area, date) {
-  const pack = { v: 1, id: area.id, date, roads: [], rails: [], areas: [], pois: [], parks: [], turns: [] };
-  const seen = new Set();
+  const pack = { v: 1, id: area.id, date, roads: [], rails: [], areas: [], pois: [], parks: [], turns: [], lines: [], stops: [] };
+  const seen = new Set(), routes = new Map();
   for (const e of elements) {
     const key = e.type[0] + e.id;
     if (seen.has(key)) continue;
     const t = e.tags || {};
     let g = null;
     if (e.type === 'way') { g = line(e.geometry || []); if (g.length < 2) continue; }
-    const food = FOOD.includes(t.amenity);
+    const food = placeKind(t);
     if (food || t.amenity === 'parking' || t.amenity === 'charging_station') {
       let pt = null;
       if (e.type === 'node') pt = [e.lon, e.lat];
@@ -167,7 +189,7 @@ export function toPack(elements, area, date) {
           pt = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
         }
       }
-      if (pt && food && (t.name || t.brand)) pack.pois.push(toPoi(e, t, pt));
+      if (pt && food && (t.name || t.brand)) pack.pois.push(toPoi(e, t, pt, food));
       if (pt && !food) { const p = toPark(e, t, pt); if (p) pack.parks.push(p); }
     }
     if (e.type === 'way') {
@@ -175,12 +197,17 @@ export function toPack(elements, area, date) {
         pack.roads.push([e.id, ROADS[t.highway], t.name || '', flags(t), e.nodes, g, carFlags(t), maxSpeed(t), ['roundabout', 'circular'].includes(t.junction) ? 1 : 0, '']);
       else if (t.railway && t.tunnel !== 'yes') pack.rails.push([e.id, g]);
     }
+    if (e.type === 'relation' && t.type === 'route' && /^(subway|light_rail)$/.test(t.route) && t.ref) { const o = routes.get(t.ref); if (!o || e.id < o.id) routes.set(t.ref, e); }
+    if (e.type === 'node' && t.name) {
+      const st = /^(station|halt)$/.test(t.railway || '') ? (t.station === 'subway' || t.subway === 'yes' ? 'U' : t.station === 'light_rail' || t.light_rail === 'yes' ? 'S' : '') : t.railway === 'tram_stop' ? 'T' : t.highway === 'bus_stop' ? 'B' : '';
+      if (st) pack.stops.push([key, st, t.name, r6(e.lon), r6(e.lat)]);
+    }
     if (e.type === 'relation' && t.type === 'restriction' && t.restriction && !/motorcar|motor_vehicle/.test(t.except || '')) {
       const m = r => (e.members || []).filter(x => x.role === r), via = m('via'), k = /^(no|only)_/.exec(t.restriction)?.[1];
       if (k && via.length === 1 && via[0].type === 'node') for (const a of m('from')) for (const b of m('to')) pack.turns.push([`${key}_${a.ref}_${b.ref}`, k === 'only' ? 1 : 0, a.ref, via[0].ref, b.ref]);
     }
     const kind = areaKind(t);
-    if (kind && e.type === 'way' && g.length > 3 && same(g[0], g[g.length - 1])) pack.areas.push([key, kind, t.name || '', [g]]);
+    if (kind && e.type === 'way' && g.length > 3 && same(g[0], g[g.length - 1])) pack.areas.push([key, kind, t.name || '', [g], ...(kind === 'haus' ? [Math.min(370, Math.max(3, Math.round(parseFloat(t.height) || parseFloat(t['building:levels']) * 3.2 || 12)))] : [])]);
     if (kind && kind !== 'haus' && e.type === 'relation') {
       const m = role => joinRings((e.members || []).filter(x => x.type === 'way' && (x.role || 'outer') === role).map(x => line(x.geometry || [])));
       const inner = m('inner');
@@ -188,6 +215,9 @@ export function toPack(elements, area, date) {
     }
     seen.add(key);
   }
+  for (const [ref, e] of routes) for (const m of e.members || []) if (m.type === 'way' && !/platform|stop/.test(m.role || '')) { const g = line(m.geometry || []); if (g.length > 1) pack.lines.push([`${m.ref}_${ref}`, ref, /^#[0-9a-f]{6}$/i.test(e.tags.colour || '') ? e.tags.colour : e.tags.route === 'subway' ? '#0b4ea2' : '#00843d', g]); }
+  // Haltestellen gleichen Namens zusammenfassen
+  const st = new Map(); for (const s of pack.stops) { const k = s[1] + s[2], o = st.get(k); if (!o || !o.some(x => meters([x[3], x[4]], [s[3], s[4]]) < 350)) st.set(k, [...(o || []), s]); } pack.stops = [...st.values()].flat();
   nameSidewalks(pack.roads);
   return pack;
 }
@@ -217,7 +247,7 @@ function nameSidewalks(roads) {
 
 // Mehrere Stadtteile zusammenlegen, doppelte Objekte an den Rändern entfernen
 export function mergePacks(packs) {
-  const out = { roads: [], rails: [], areas: [], pois: [], parks: [], turns: [] };
+  const out = { roads: [], rails: [], areas: [], pois: [], parks: [], turns: [], lines: [], stops: [] };
   for (const k of Object.keys(out)) {
     const seen = new Set();
     for (const p of packs) for (const x of p[k] || []) {
@@ -457,7 +487,9 @@ function describe(g, coords, edges, seg) {
 export const norm = s => (s || '').toLowerCase().replace(/ß/g, 'ss').replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue')
   .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/strasse\b/g, 'str').replace(/str\./g, 'str').replace(/[^a-z0-9]+/g, ' ').trim();
 
-export const KINDS = { restaurant: 'Restaurant', fast_food: 'Imbiss', cafe: 'Café', bar: 'Bar', pub: 'Kneipe', biergarten: 'Biergarten', food_court: 'Food Court', ice_cream: 'Eisdiele' };
+export const KINDS = { restaurant: 'Restaurant', fast_food: 'Imbiss', cafe: 'Café', bar: 'Bar', pub: 'Kneipe', biergarten: 'Biergarten', food_court: 'Food Court', ice_cream: 'Eisdiele',
+  museum: 'Museum', zoo: 'Zoo', aquarium: 'Aquarium', theme_park: 'Freizeitpark', viewpoint: 'Aussicht', attraction: 'Sehenswürdigkeit', cinema: 'Kino', theatre: 'Theater', planetarium: 'Planetarium', escape_game: 'Escape Room', trampoline_park: 'Trampolinhalle', bowling_alley: 'Bowling', arcade: 'Games und VR', ice_rink: 'Eisbahn', miniature_golf: 'Minigolf', water_park: 'Erlebnisbad', swimming: 'Schwimmbad', climbing: 'Klettern', karting: 'Kartbahn', laser_tag: 'Lasertag', erlebnis: 'Erlebnis',
+  mall: 'Shoppingcenter', department_store: 'Kaufhaus', clothes: 'Kleider', shoes: 'Schuhe', second_hand: 'Second Hand', charity: 'Second Hand', gift: 'Geschenke', books: 'Bücher', electronics: 'Elektronik', computer: 'Computer', video_games: 'Videospiele', games: 'Spiele', toys: 'Spielwaren', sports: 'Sport', outdoor: 'Outdoor', bicycle: 'Velos', music: 'Musik', musical_instrument: 'Instrumente', supermarket: 'Supermarkt', chocolate: 'Schokolade', confectionery: 'Süssigkeiten', bag: 'Taschen', jewelry: 'Schmuck', watches: 'Uhren', perfumery: 'Parfüm', cosmetics: 'Kosmetik', interior_decoration: 'Deko', anime: 'Anime', collector: 'Sammlerladen', mobile_phone: 'Handys', marketplace: 'Markt' };
 
 export const CUISINES = {
   german: 'Deutsch', regional: 'Regional', italian: 'Italienisch', pizza: 'Pizza', turkish: 'Türkisch', kebab: 'Döner', sushi: 'Sushi', japanese: 'Japanisch',
@@ -471,6 +503,14 @@ export const CUISINES = {
 };
 Object.assign(CUISINES, { argentinian: 'Argentinisch', cuban: 'Kubanisch', european: 'Europäisch', fine_dining: 'Gehobene Küche', fish_and_chips: 'Fish and Chips', crepe: 'Crêpes', hawaiian: 'Hawaiianisch', indonesian: 'Indonesisch', jewish: 'Jüdisch', juice: 'Säfte', middle_eastern: 'Nahöstlich', moroccan: 'Marokkanisch', nepalese: 'Nepalesisch', oriental: 'Orientalisch', pancake: 'Pfannkuchen', pastry: 'Gebäck', portuguese: 'Portugiesisch', tea: 'Tee', venezuelan: 'Venezolanisch', waffle: 'Waffeln', dumpling: 'Teigtaschen', tacos: 'Tacos', canteen: 'Kantine', hot_dog: 'Hotdog', brazilian: 'Brasilianisch', turkmen: 'Turkmenisch', afghan: 'Afghanisch', ukrainian: 'Ukrainisch', polish: 'Polnisch', malaysian: 'Malaysisch', taiwanese: 'Taiwanisch', balkan: 'Balkan', croatian: 'Kroatisch', cheese: 'Käse', chocolate: 'Schokolade' });
 const ALIAS = { grill: 'barbecue', bbq: 'barbecue', fries: 'friture', italian_pizza: 'pizza', dumplings: 'dumpling', coffee: 'coffee_shop', cafe: 'coffee_shop', doner: 'kebab', 'döner': 'kebab', burgers: 'burger', noodles: 'noodle', sandwiches: 'sandwich', vietnam: 'vietnamese', deutsch: 'german', steak: 'steak_house', tee: 'tea', cakes: 'cake', arabic: 'arab', crepes: 'crepe', 'crêpe': 'crepe', wok: 'asian' };
+// ---------- Budget ----------
+// Richtwert pro Person mit Getränk, nach Art und Küche. OpenStreetMap kennt keine Preise.
+const COST = { fast_food: 10, ice_cream: 5, cafe: 10, bar: 15, pub: 18, biergarten: 18, food_court: 14, restaurant: 22 };
+const COST_CU = { steak_house: 45, fine_dining: 100, french: 40, sushi: 26, japanese: 26, seafood: 35, burger: 17, pizza: 17, vietnamese: 17, kebab: 11, falafel: 11, indian: 19, thai: 19, chinese: 19, italian: 23, german: 25, regional: 25, korean: 23, ramen: 18 };
+export function price(p) {
+  if (p.pr !== undefined) return { v: p.pr, sure: true }; if (p.g) return null;
+  const c = (p.cu || []).map(x => COST_CU[x]).filter(Boolean); let v = p.k === 'restaurant' && c.length ? (c.includes(100) ? 100 : c[0]) : COST[p.k]; return v ? { v, sure: false } : null;
+}
 export const cuisineName = c => CUISINES[c] || (c[0].toUpperCase() + c.slice(1)).replace(/_/g, ' ');
 
 // Gericht → Küchen, in denen es das üblicherweise gibt. OpenStreetMap kennt keine Speisekarten.
@@ -493,15 +533,16 @@ export function dishCuisines(q) {
 }
 
 export function search(q, pois, streets) {
+  const every = /^all.?you|^buffet$/.test(norm(q));
   const s = norm(q); if (s.length < 2) return { pois: [], streets: [], dish: false };
   const cu = dishCuisines(q), hits = [];
   for (const p of pois) {
     const n = p._n || (p._n = norm(p.n));
-    const score = n.startsWith(s) ? 0 : (' ' + n).includes(' ' + s) ? 1 : n.includes(s) ? 2 : cu.size && p.cu && p.cu.some(c => cu.has(c)) ? 3 : -1;
+    const score = n.startsWith(s) ? 0 : (' ' + n).includes(' ' + s) ? 1 : n.includes(s) ? 2 : every && p.ayce ? 1 : norm(KINDS[p.k]).startsWith(s) ? 3 : cu.size && p.cu && p.cu.some(c => cu.has(c)) ? 3 : -1;
     if (score >= 0) hits.push([score, p]);
   }
   hits.sort((a, b) => a[0] - b[0]);
-  return { pois: hits.map(h => h[1]), dish: hits.some(h => h[0] === 3), streets: streets.filter(x => (' ' + x._n).includes(' ' + s)).slice(0, 6) };
+  return { pois: hits.map(h => h[1]), dish: cu.size > 0 && hits.some(h => h[0] === 3 && !h[1].g), streets: streets.filter(x => (' ' + x._n).includes(' ' + s)).slice(0, 6) };
 }
 
 // Die besten Parkplätze: kurzer Fussweg zählt, Gebühr oder unbekannte Gebühr kostet Punkte
