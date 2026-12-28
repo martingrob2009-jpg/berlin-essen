@@ -55,7 +55,16 @@ const font = ['Roboto', 'sans-serif'];
 const width = (a, b, c) => ['interpolate', ['exponential', 1.6], ['zoom'], 12, a, 16, b, 19, c];
 const col = { restaurant: '#b5392b', fast_food: '#c9701a', cafe: '#7a5230', bar: '#6b3f8f', pub: '#6b3f8f', biergarten: '#6b3f8f', food_court: '#c9701a', ice_cream: '#c04a80' };
 const road = (id, classes, color, w, extra = {}) => ({ id, type: 'line', source: 'roads', filter: ['in', ['get', 'c'], ['literal', classes]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': color, 'line-width': w }, ...extra });
-const map = new ml.Map({
+// Ohne WebGL2 gibt es keine Karte, Suche, Listen und Wegbeschreibung laufen trotzdem
+let noMap = false;
+function makeMap(o) {
+  try { return new ml.Map(o); } catch {
+    noMap = true; $('#map').textContent = ''; let c = o.center, z = o.zoom;
+    const nix = () => {}, move = v => { if (v.center) c = v.center; if (v.zoom) z = v.zoom; };
+    return { addControl: nix, on: nix, once: (e, f) => f(), touchZoomRotate: { disableRotation: nix }, getSource: () => ({ setData: nix }), getLayer: nix, setLayoutProperty: nix, getCenter: () => ({ toArray: () => c }), getZoom: () => z, easeTo: move, fitBounds: nix };
+  }
+}
+const map = makeMap({
   container: 'map', center: [13.3777, 52.5163], zoom: 14, minZoom: 10, maxZoom: 19.5, attributionControl: false, dragRotate: false, pitchWithRotate: false,
   style: {
     version: 8,
@@ -371,5 +380,6 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
 sheet('mid'); chips();
 try { user = { places: {}, car: null, ...(await get('user', 'main')) }; } catch { toast('Der Browser erlaubt kein Speichern. Im Privatmodus geht die App nicht offline.'); }
 await loadPacks(); render();
+if (noMap) toast('Dieser Browser kann die Karte nicht zeichnen. Suche und Wegbeschreibung gehen trotzdem. Am besten Chrome aktualisieren.');
 import('./opening_hours.js').then(m => { OH = m.default; if (['list', 'poi', 'favs'].includes(view) && document.activeElement?.id !== 'note') render(); });
 if (navigator.onLine) loadRemote().then(() => { if (view === 'areas') render(); if (remote && Object.entries(packs).some(([k, p]) => remote[k]?.date > p.date)) toast('Neue Karten verfügbar. Lade sie unter „Offline“.'); });
