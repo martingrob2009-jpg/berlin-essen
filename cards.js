@@ -5,27 +5,31 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 const norm = s => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '');
 
 const BRANDS = ['Monster Energy', 'Red Bull', 'Rockstar', 'Relentless', 'Reign', 'Effect', 'Rhino\'s', 'Burn', 'Prime', 'Club-Mate', 'fritz-kola', 'Rivella', 'Coca-Cola'];
+// Beschriftung je Kartenart: Dose oder Gericht aus dem Tagebuch
+const LABEL = { dose: { marke: 'Marke', name: 'Sorte oder Name', land: 'Herkunftsland', ml: 'Dosengrösse', design: 'Design, z. B. Limited Edition' }, gericht: { marke: 'Lokal', name: 'Gericht', land: 'Stadtteil', ml: 'Preis', design: 'Bewertung' } };
+const dish = c => c.art === 'gericht';
 const SIZES = ['250 ml', '330 ml', '355 ml', '473 ml', '500 ml', '553 ml'];
 const SHAPES = { hoch: ['Hohe Dose', .4], normal: ['Normale Dose', .56], foto: ['Ganzes Foto', .75] };
 const LAYOUTS = { klassisch: 'Klassisch', voll: 'Vollbild', museum: 'Museum' };
 const EFFECTS = { ohne: 'Ohne', holo: 'Holo', gold: 'Gold', sterne: 'Glitzer' };
 const COLORS = { Schwarz: '#23262b', Weiss: '#dfe5ea', Silber: '#98a2ab', Rot: '#c92b2b', Orange: '#e2741d', Gelb: '#e3bd1c', Grün: '#4aa52b', Türkis: '#1ba79b', Blau: '#2b66cf', Violett: '#7b41bd', Pink: '#d9478f', Braun: '#7b5434' };
 
-let cards = [], ready = null, mode = 'grid', cur = null, say = () => {}, q = '', brand = '', land = '', sort = 'neu', urls = [], dirty = false;
+let cards = [], ready = null, mode = 'grid', cur = null, say = () => {}, q = '', art = '', brand = '', land = '', sort = 'neu', urls = [], dirty = false;
 const load = () => ready || (ready = all('cards').then(l => { cards = l; }));
 
 // ---------- Bild auswerten ----------
 const canvas = (w, h) => Object.assign(document.createElement('canvas'), { width: Math.round(w), height: Math.round(h) });
-const blobOf = (c, type = 'image/webp', q = .88) => new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('bild')), type, q));
+export const blobOf = (c, type = 'image/webp', q = .88) => new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('bild')), type, q));
 
 // Neu zeichnen entfernt alle Zusatzdaten der Kamera, auch GPS-Koordinaten im Foto
-async function readPhoto(file, max = 1400) {
+export async function readPhoto(file, max = 1400) {
   const b = await createImageBitmap(file, { imageOrientation: 'from-image' }), f = Math.min(1, max / Math.max(b.width, b.height));
   const c = canvas(b.width * f, b.height * f); c.getContext('2d').drawImage(b, 0, 0, c.width, c.height); b.close?.(); return c;
 }
 
 // Dose im Foto suchen: Was unterscheidet sich vom Bildrand, und was davon hängt in der Mitte zusammen?
 export function findCan(img, ratio) {
+  if (ratio === SHAPES.foto[1]) return { cx: img.width / 2, cy: img.height / 2, h: Math.min(img.height, img.width / ratio), rot: 0, ok: true };
   const w = 96, h = Math.max(24, Math.round(w * img.height / img.width)), c = canvas(w, h), x = c.getContext('2d', { willReadFrequently: true });
   x.drawImage(img, 0, 0, w, h); const d = x.getImageData(0, 0, w, h).data, px = i => [d[i * 4], d[i * 4 + 1], d[i * 4 + 2]];
   const m = new Uint8Array(w * h);
@@ -89,6 +93,7 @@ export function photoDiff(a, b) {
 }
 
 export function findDuplicate(card, list) {
+  if (dish(card)) return null; list = list.filter(c => !dish(c));
   for (const c of list) {
     if (c.id === card.id) continue;
     if (card.code && c.code === card.code) return [c, 'gleicher Strichcode'];
@@ -146,7 +151,7 @@ export async function drawCard(card, cutBlob = card.cut, W = 750) {
   const H = W * 1.4, c = canvas(750, 1050), x = c.getContext('2d'), col = accent(card), img = cutBlob instanceof HTMLCanvasElement ? cutBlob : await createImageBitmap(cutBlob);
   const art = (bx, by, bw, bh) => { const s = Math.min(bw / img.width, bh / img.height), w = img.width * s, h = img.height * s; x.save(); x.shadowColor = '#0009'; x.shadowBlur = 34; x.shadowOffsetY = 16; x.drawImage(img, bx + (bw - w) / 2, by + (bh - h) / 2, w, h); x.restore(); };
   const no = '#' + String(card.nr || 1).padStart(3, '0'), marke = card.marke || 'Ohne Marke', name = card.name || 'Unbenannt';
-  const info = [['Land', card.land], ['Grösse', card.ml], ['Design', [card.farben?.join(', '), card.design].filter(Boolean).join(' · ')]].filter(i => i[1]);
+  const info = (dish(card) ? [['Ort', card.land], ['Preis', card.ml], ['Urteil', card.design]] : [['Land', card.land], ['Grösse', card.ml], ['Design', [card.farben?.join(', '), card.design].filter(Boolean).join(' · ')]]).filter(i => i[1]);
   const clip = r => { x.beginPath(); x.roundRect(0, 0, 750, 1050, r); x.clip(); }; clip(38); x.textBaseline = 'alphabetic';
   const seed = [...String(card.id)].reduce((a, ch) => a + ch.charCodeAt(0) * 31, 0);
   if (card.layout === 'museum') {
@@ -175,7 +180,7 @@ const pickBtns = id => `<div class="btns"><label class="btn main file">Foto mach
 
 function list() {
   const s = norm(q);
-  return cards.filter(c => (!brand || c.marke === brand) && (!land || c.land === land) && (!s || norm([c.marke, c.name, c.land, c.ml, c.design, c.notiz, c.code, ...(c.farben || [])].join(' ')).includes(s)))
+  return cards.filter(c => (!art || dish(c) === (art === 'gericht')) && (!brand || c.marke === brand) && (!land || c.land === land) && (!s || norm([c.marke, c.name, c.land, c.ml, c.design, c.notiz, c.code, ...(c.farben || [])].join(' ')).includes(s)))
     .sort((a, b) => sort === 'name' ? (a.name || '').localeCompare(b.name || '', 'de') : sort === 'marke' ? (a.marke + a.name).localeCompare(b.marke + b.name, 'de') : b.nr - a.nr);
 }
 function gridHtml() {
@@ -183,9 +188,9 @@ function gridHtml() {
   return `<p class="mute">${l.length} ${l.length === 1 ? 'Karte' : 'Karten'}${n > l.length ? `, ${n} Dosen` : ''}</p><div class="grid">${l.map(c => `<button class="mini" data-c="open" data-v="${c.id}"><img src="${url(c.thumb)}" alt="${esc([c.marke, c.name].join(' '))}">${c.anzahl > 1 ? `<i>${c.anzahl}×</i>` : ''}</button>`).join('')}</div>${!l.length ? '<p>Keine Karte passt. Nimm einen Filter weg.</p>' : ''}`;
 }
 function viewGrid() {
-  const bs = [...new Set(cards.map(c => c.marke).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de')), ls = [...new Set(cards.map(c => c.land).filter(Boolean))].sort();
+  const bs = [...new Set(cards.filter(c => !dish(c)).map(c => c.marke).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de')), ls = [...new Set(cards.map(c => c.land).filter(Boolean))].sort();
   if (!bs.includes('Monster Energy')) bs.unshift('Monster Energy');
-  box.innerHTML = `<h1>Dosen-Sammlung</h1>${cards.length ? `<input id="cq" type="search" placeholder="Sorte, Farbe, Land oder Notiz" aria-label="Sammlung durchsuchen" value="${esc(q)}"><div class="chips">${chip('brand', '', 'Alle', !brand)}${bs.map(b => chip('brand', b, b, brand === b)).join('')}</div><div class="two"><select id="cl" aria-label="Land"><option value="">Alle Länder</option>${ls.map(x => `<option ${x === land ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select><select id="cs" aria-label="Sortierung">${[['neu', 'Neueste zuerst'], ['name', 'Nach Sorte'], ['marke', 'Nach Marke']].map(([v, t]) => `<option value="${v}" ${v === sort ? 'selected' : ''}>${t}</option>`).join('')}</select></div><div id="cgrid">${gridHtml()}</div>` : '<p>Fotografier eine Dose und mach daraus eine Sammelkarte. Am besten steht sie allein vor einem einfarbigen Hintergrund.</p>'}<div class="add">${pickBtns('new')}</div>`;
+  box.innerHTML = `<h1>Sammelkarten</h1>${cards.length ? `<input id="cq" type="search" placeholder="Sorte, Farbe, Land oder Notiz" aria-label="Sammlung durchsuchen" value="${esc(q)}"><div class="chips">${chip('art', '', 'Alle', !brand && !art)}${cards.some(dish) ? chip('art', 'gericht', 'Gerichte', art === 'gericht') + chip('art', 'dose', 'Dosen', art === 'dose') : ''}${bs.map(b => chip('brand', b, b, brand === b)).join('')}</div><div class="two"><select id="cl" aria-label="Land"><option value="">Alle Länder</option>${ls.map(x => `<option ${x === land ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select><select id="cs" aria-label="Sortierung">${[['neu', 'Neueste zuerst'], ['name', 'Nach Sorte'], ['marke', 'Nach Marke']].map(([v, t]) => `<option value="${v}" ${v === sort ? 'selected' : ''}>${t}</option>`).join('')}</select></div><div id="cgrid">${gridHtml()}</div>` : '<p>Fotografier eine Dose und mach daraus eine Sammelkarte. Am besten steht sie allein vor einem einfarbigen Hintergrund.</p>'}<div class="add">${pickBtns('new')}</div>`;
   if (!cards.length) return;
   const re = () => { $('#cgrid').innerHTML = gridHtml(); };
   $('#cq').oninput = e => { q = e.target.value; re(); }; $('#cl').onchange = e => { land = e.target.value; re(); }; $('#cs').onchange = e => { sort = e.target.value; re(); };
@@ -198,6 +203,10 @@ async function startNew(file, keep) {
   dirty = true; fit = findCan(photo, SHAPES[cur.form][1]); mode = 'fit'; show();
   if (!cur.code) { const c = await scan(photo); if (c) useCode(c); }
 }
+export async function fromPhoto(blob, preset) {
+  await load(); photo = await readPhoto(blob); cur = { id: Date.now().toString(36), nr: Math.max(0, ...cards.map(c => c.nr)) + 1, neu: true, art: 'gericht', form: 'foto', layout: 'museum', effekt: 'holo', anzahl: 1, extra: [], at: Date.now(), ...preset };
+  dirty = true; fit = findCan(photo, SHAPES.foto[1]); mode = 'fit';
+}
 async function useCode(code) {
   cur.code = code; const me = cur, r = await lookup(code);
   if (me !== cur) return;
@@ -208,7 +217,7 @@ async function useCode(code) {
 }
 
 function viewFit() {
-  box.innerHTML = `<button class="back" data-c="cancel">‹ Abbrechen</button><h1>Dose ausschneiden</h1><p class="mute">${fit.ok ? 'Die Dose ist automatisch erkannt.' : 'Ich konnte die Dose nicht sicher finden.'} Schieb das Foto, bis sie in den Umriss passt. Der Rest fällt weg.</p><canvas id="fc" aria-label="Foto mit Dosenumriss"></canvas><div class="chips">${Object.entries(SHAPES).map(([k, v]) => chip('shape', k, v[0], cur.form === k)).join('')}</div><label class="sl">Grösse<input type="range" id="fz" min="0" max="100"></label><label class="sl">Drehen<input type="range" id="fr" min="-25" max="25" step=".5" value="${fit.rot * 180 / Math.PI}"></label><div class="btns"><button class="btn main" data-c="cut">Weiter</button></div>`;
+  box.innerHTML = `<button class="back" data-c="cancel">‹ Abbrechen</button><h1>${dish(cur) ? 'Ausschnitt wählen' : 'Dose ausschneiden'}</h1><p class="mute">${dish(cur) || cur.form === 'foto' ? 'Schieb das Foto, bis dir der Ausschnitt gefällt.' : (fit.ok ? 'Die Dose ist automatisch erkannt.' : 'Ich konnte die Dose nicht sicher finden.') + ' Schieb das Foto, bis sie in den Umriss passt.'} Der Rest fällt weg.</p><canvas id="fc" aria-label="Foto mit Dosenumriss"></canvas>${dish(cur) ? '' : `<div class="chips">${Object.entries(SHAPES).map(([k, v]) => chip('shape', k, v[0], cur.form === k)).join('')}</div>`}<label class="sl">Grösse<input type="range" id="fz" min="0" max="100"></label><label class="sl">Drehen<input type="range" id="fr" min="-25" max="25" step=".5" value="${fit.rot * 180 / Math.PI}"></label><div class="btns"><button class="btn main" data-c="cut">Weiter</button></div>`;
   const c = $('#fc'), W = 640, H = 760, x = c.getContext('2d'); c.width = W; c.height = H; const r = SHAPES[cur.form][1], h = Math.min(H * .9, W * .9 / r), w = h * r;
   const lo = Math.log(Math.min(photo.height, photo.width / r) * .15), hi = Math.log(Math.max(photo.height, photo.width / r) * 1.6), z = $('#fz'); z.value = 100 - (Math.log(fit.h) - lo) / (hi - lo) * 100;
   const draw = () => {
@@ -234,8 +243,8 @@ function keepForm() { const f = $('#cf'); if (f) for (const e of f.elements) if 
 function viewEdit() {
   freeUrls(); const c = cur, inp = (n, l, o = '') => `<label class="f">${l}<input name="${n}" value="${esc(c[n])}" autocomplete="off" ${o}></label>`;
   box.innerHTML = `<button class="back" data-c="cancel">‹ ${c.neu ? 'Verwerfen' : 'Zurück'}</button><div id="prev"></div><h2>Layout</h2><div class="chips">${Object.entries(LAYOUTS).map(([k, v]) => chip('layout', k, v, c.layout === k)).join('')}</div><h2>Effekt</h2><div class="chips">${Object.entries(EFFECTS).map(([k, v]) => chip('effekt', k, v, c.effekt === k)).join('')}</div><h2>Kartenfarbe</h2><div class="dots">${Object.entries(COLORS).map(([k, v]) => `<button data-c="farbe" data-v="${k}" aria-label="${k}" aria-pressed="${c.farbe === k}" style="background:${v}"></button>`).join('')}</div>
-  <h2>Angaben</h2><label class="btn file">${canScan ? 'Strichcode fotografieren' : 'Strichcode geht in diesem Browser nicht'}<input type="file" accept="image/*" capture="environment" data-in="code" ${canScan ? '' : 'disabled'}></label><p class="mute">Der Strichcode füllt Marke und Sorte aus. Dafür geht nur die Nummer an Open Food Facts, nie dein Foto oder Standort.</p>
-  <form id="cf">${inp('marke', 'Marke', 'list="lb"')}${inp('name', 'Sorte oder Name')}${inp('land', 'Herkunftsland', 'list="ll"')}${inp('ml', 'Dosengrösse', 'list="ls"')}${inp('design', 'Design, z. B. Limited Edition')}${inp('code', 'Strichcode', 'inputmode="numeric"')}${inp('anzahl', 'Anzahl', 'type="number" min="1" inputmode="numeric"')}<label class="f">Notiz<textarea name="notiz">${esc(c.notiz)}</textarea></label></form>
+  <h2>Angaben</h2>${dish(c) ? '' : `<label class="btn file">${canScan ? 'Strichcode fotografieren' : 'Strichcode geht in diesem Browser nicht'}<input type="file" accept="image/*" capture="environment" data-in="code" ${canScan ? '' : 'disabled'}></label><p class="mute">Der Strichcode füllt Marke und Sorte aus. Dafür geht nur die Nummer an Open Food Facts, nie dein Foto oder Standort.</p>`}
+  <form id="cf">${Object.entries(LABEL[dish(c) ? 'gericht' : 'dose']).map(([k, l]) => inp(k, l, dish(c) ? '' : { marke: 'list="lb"', land: 'list="ll"', ml: 'list="ls"' }[k] || '')).join('')}${dish(c) ? '' : inp('code', 'Strichcode', 'inputmode="numeric"') + inp('anzahl', 'Anzahl', 'type="number" min="1" inputmode="numeric"')}<label class="f">Notiz<textarea name="notiz">${esc(c.notiz)}</textarea></label></form>
   <datalist id="lb">${BRANDS.map(b => `<option value="${esc(b)}">`).join('')}</datalist><datalist id="ls">${SIZES.map(b => `<option value="${b}">`).join('')}</datalist><datalist id="ll">${['Deutschland', 'Schweiz', 'Österreich', 'Polen', 'USA', 'Japan', 'Niederlande', 'Grossbritannien', 'Irland', 'Italien', 'Spanien', 'Frankreich', 'Mexiko'].map(b => `<option value="${b}">`).join('')}</datalist>
   <h2>Weitere Fotos</h2><div class="extra">${(c.extra || []).map((b, i) => `<span><img src="${url(b)}" alt="Foto ${i + 1}"><button data-c="xdel" data-v="${i}" aria-label="Foto ${i + 1} löschen">×</button></span>`).join('')}</div><label class="btn file">Foto hinzufügen<input type="file" accept="image/*" data-in="extra"></label>
   <div id="dup"></div><div class="btns end"><button class="btn main" data-c="save">${c.neu ? 'In die Sammlung' : 'Speichern'}</button>${c.neu ? '' : '<button class="btn" data-c="export">Als Bild</button><button class="btn red" data-c="del">Löschen</button>'}</div>`;
@@ -252,7 +261,7 @@ function tilt(el) {
 async function save() {
   keepForm(); if (!cur.name && !cur.marke) return say('Gib der Karte noch eine Marke oder eine Sorte.');
   try {
-    cur.thumb = await blobOf(await drawCard(cur, cur.cut, 300)); const c = { ...cur }; delete c.neu; await put('cards', c.id, c);
+    cur.thumb = await blobOf(await drawCard(cur, cur.cut, 300)); const c = { ...cur, upd: Date.now() }; delete c.neu; await put('cards', c.id, c);
     const i = cards.findIndex(k => k.id === c.id); if (i < 0) cards.push(c); else cards[i] = c;
     navigator.storage?.persist?.(); done(); say('Karte gespeichert.');
   } catch { say('Speichern hat nicht geklappt. Ist der Speicher voll?'); }
@@ -260,8 +269,11 @@ async function save() {
 const done = () => { cur = null; photo = null; dirty = false; mode = 'grid'; show(); };
 async function exportCard() {
   keepForm(); const b = await blobOf(await drawCard(cur), 'image/png'), n = ([cur.marke, cur.name].filter(Boolean).join(' ') || 'Karte').replace(/[^\p{L}\d _-]/gu, '').replace(/ +/g, '-') + '.png', f = new File([b], n, { type: 'image/png' });
+  return shareFile(f, 'Karte als Bild gespeichert.');
+}
+export async function shareFile(f, msg) {
   if (navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
-  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(b), download: n }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 20000); say('Karte als Bild gespeichert.');
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(f), download: f.name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 20000); say(msg);
 }
 
 export async function show(toast) {
@@ -273,13 +285,14 @@ export function reset() { cards = []; ready = null; cur = null; mode = 'grid'; }
 
 box.addEventListener('click', async e => {
   const b = e.target.closest('[data-c]'); if (!b) return; const a = b.dataset.c, v = b.dataset.v;
-  if (a === 'brand') { brand = v; return viewGrid(); }
+  if (a === 'brand') { brand = v; art = ''; return viewGrid(); }
+  if (a === 'art') { art = v; brand = ''; return viewGrid(); }
   if (a === 'open') { cur = { ...cards.find(c => c.id === v) }; dirty = false; mode = 'edit'; return show(); }
   if (a === 'cancel') { if (!dirty || confirm('Änderungen verwerfen?')) done(); return; }
   if (a === 'shape') { cur.form = v; fit = { ...findCan(photo, SHAPES[v][1]), rot: fit.rot }; return viewFit(); }
   if (a === 'cut') { const c = cutOut(photo, fit, cur.form), r = analyse(c); cur.cut = await blobOf(c); cur.farben = r.farben; cur.sig = r.sig; cur.farbe = r.farben.find(f => !['Schwarz', 'Weiss', 'Silber'].includes(f)) || r.farben[0]; mode = 'edit'; return show(); }
   if (['layout', 'effekt', 'farbe'].includes(a)) { keepForm(); cur[a] = v; dirty = true; b.parentNode.querySelectorAll('[data-c]').forEach(x => x.setAttribute('aria-pressed', x === b)); return preview(); }
-  if (a === 'plus') { const c = cards.find(k => k.id === v); c.anzahl = (c.anzahl || 1) + 1; await put('cards', c.id, c); done(); return say(`Gezählt: Du hast jetzt ${c.anzahl} davon.`); }
+  if (a === 'plus') { const c = cards.find(k => k.id === v); c.anzahl = (c.anzahl || 1) + 1; c.upd = Date.now(); await put('cards', c.id, c); done(); return say(`Gezählt: Du hast jetzt ${c.anzahl} davon.`); }
   if (a === 'xdel') { keepForm(); cur.extra = cur.extra.filter((_, i) => i !== +v); dirty = true; return show(); }
   if (a === 'save') return save(); if (a === 'export') return exportCard();
   if (a === 'del' && confirm('Diese Karte endgültig löschen?')) { await del('cards', cur.id); cards = cards.filter(c => c.id !== cur.id); done(); }

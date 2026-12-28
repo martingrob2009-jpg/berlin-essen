@@ -6,7 +6,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Berlin offline essen</title>
-<meta name="description" content="Offline-Karte für Berlin mit Restaurants, Routen, Parkplätzen und Dosen-Sammlung">
+<meta name="description" content="Offline-Karte für Berlin mit Restaurants, Routen, Parkplätzen, Food-Tagebuch und Sammelkarten">
 <meta name="theme-color" content="#1c3a34">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
@@ -25,12 +25,13 @@
 </header>
 <button id="gps" class="round" aria-label="Mein Standort"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
 <section id="sheet" aria-live="polite"><button id="grip" aria-label="Fenster grösser oder kleiner"></button><div id="body"></div></section>
-<section id="cards" aria-label="Dosen-Sammlung" hidden></section>
+<section id="diary" aria-label="Food-Tagebuch" hidden></section>
+<section id="cards" aria-label="Sammelkarten" hidden></section>
 <nav id="nav">
   <button data-go="list">Lokale</button>
-  <button data-go="favs">Favoriten</button>
+  <button data-go="diary">Tagebuch</button>
   <button data-go="park">Parken</button>
-  <button data-go="cards">Dosen</button>
+  <button data-go="cards">Karten</button>
   <button data-go="areas">Offline</button>
 </nav>
 <div id="toast" role="alert"></div>

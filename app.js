@@ -2,6 +2,8 @@ import * as ml from './maplibre-gl.js';
 import * as O from './osm.js';
 import { get, put, del, clear } from './db.js';
 import * as C from './cards.js';
+import * as D from './diary.js';
+import * as B from './backup.js';
 
 ml.setWorkerUrl(new URL('./maplibre-gl-worker.js', import.meta.url).href);
 const $ = s => document.querySelector(s), body = $('#body');
@@ -78,7 +80,7 @@ const map = makeMap({
       { id: 'strname', type: 'symbol', source: 'roads', filter: ['!=', ['get', 'n'], ''], minzoom: 14, layout: { 'symbol-placement': 'line', 'text-field': ['get', 'n'], 'text-font': font, 'text-size': 12.5, 'symbol-sort-key': ['match', ['get', 'c'], 'gross', 0, 'mittel', 1, 2] }, paint: { 'text-color': '#4c4a42', 'text-halo-color': '#fffdf6', 'text-halo-width': 1.6 } },
       { id: 'parks', type: 'circle', source: 'parks', layout: { visibility: 'none' }, paint: { 'circle-radius': 11, 'circle-color': ['match', ['get', 'k'], 'laden', '#1c7a5a', '#2064c8'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5 } },
       { id: 'parks-t', type: 'symbol', source: 'parks', layout: { visibility: 'none', 'text-field': ['match', ['get', 'k'], 'laden', 'E', 'P'], 'text-font': font, 'text-size': 14, 'text-allow-overlap': true }, paint: { 'text-color': '#fff' } },
-      { id: 'pois', type: 'circle', source: 'pois', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, ['case', ['get', 'f'], 5, 1.8], 15, ['case', ['get', 'f'], 9, 5], 18, 10], 'circle-color': ['get', 'col'], 'circle-stroke-color': ['case', ['get', 'f'], '#f4c81e', '#fff'], 'circle-stroke-width': ['case', ['get', 'f'], 3, 1.2] } },
+      { id: 'pois', type: 'circle', source: 'pois', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, ['case', ['get', 'f'], 5, 1.8], 15, ['case', ['get', 'f'], 9, 5], 18, 10], 'circle-color': ['get', 'col'], 'circle-stroke-color': ['case', ['get', 'f'], '#f4c81e', ['get', 'v'], '#1c9a63', '#fff'], 'circle-stroke-width': ['case', ['any', ['get', 'f'], ['get', 'v']], 3, 1.2] } },
       { id: 'pois-t', type: 'symbol', source: 'pois', minzoom: 16, layout: { 'text-field': ['get', 'n'], 'text-font': font, 'text-size': 13, 'text-anchor': 'top', 'text-offset': [0, .8], 'text-max-width': 9 }, paint: { 'text-color': '#3a1f1a', 'text-halo-color': '#fff', 'text-halo-width': 1.6 } },
       { id: 'marks', type: 'circle', source: 'marks', paint: { 'circle-radius': ['match', ['get', 'k'], 'gps', 8, 12], 'circle-color': ['match', ['get', 'k'], 'gps', '#2064c8', 'auto', '#1a2320', '#f4c81e'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } },
       { id: 'marks-t', type: 'symbol', source: 'marks', filter: ['==', ['get', 'k'], 'auto'], layout: { 'text-field': 'Mein Auto', 'text-font': font, 'text-size': 13, 'text-offset': [0, 1.5], 'text-allow-overlap': true }, paint: { 'text-color': '#1a2320', 'text-halo-color': '#fff', 'text-halo-width': 2 } },
@@ -98,11 +100,22 @@ function drawBase() {
   set('roads', data.roads.map(r => ln(r[5], { c: r[1], n: r[2] })));
   set('parks', data.parks.map(p => pt([p.x, p.y], { id: p.id, k: p.k })));
 }
-let shownKey = '';
+let shownKey = '', visitedIds = new Set();
+const thumbUrls = new Map();
+const thumbUrl = e => { const k = e.id + (e.upd || ''); if (!thumbUrls.has(k)) thumbUrls.set(k, URL.createObjectURL(e.thumb)); return thumbUrls.get(k); };
+let photoMarkers = [];
+function photoMarks(items) {
+  photoMarkers.forEach(m => m.remove()); photoMarkers = []; if (noMap) return;
+  for (const i of items) { const b = document.createElement('button'); b.className = 'photo'; b.dataset.visit = i.id; b.setAttribute('aria-label', i.name); b.innerHTML = (i.thumb ? `<img src="${thumbUrl({ ...i, upd: i.thumb.size })}" alt="">` : '') + (i.n > 1 ? `<i>${i.n}</i>` : ''); photoMarkers.push(new ml.Marker({ element: b, anchor: 'bottom' }).setLngLat(i.at).addTo(map)); }
+}
+function viewFoodMap() {
+  const l = D.mapItems(); photoMarks(l);
+  body.innerHTML = `<button class="back" data-go="diary">‹ Tagebuch</button><h1>Meine Berlin-Food-Karte</h1><p class="mute">${l.length} ${l.length === 1 ? 'Ort' : 'Orte'}. Tippe auf ein Foto.</p><div class="strip">${l.map(i => `<button data-visit="${i.id}">${i.thumb ? `<img src="${thumbUrl({ ...i, upd: i.thumb.size })}" alt="${esc(i.name)}">` : `<span>${esc(i.name)}</span>`}</button>`).join('')}</div>`;
+}
 function drawPois(list) {
-  const key = list.map(p => p.id + (place(p.id).fav ? '*' : '')).join();
+  const key = list.map(p => p.id + (place(p.id).fav ? '*' : '') + (visitedIds.has(p.id) ? '+' : '')).join();
   if (key === shownKey) return; shownKey = key;
-  set('pois', list.map(p => pt([p.x, p.y], { id: p.id, n: p.n, col: col[p.k] || '#b5392b', f: !!place(p.id).fav })));
+  set('pois', list.map(p => pt([p.x, p.y], { id: p.id, n: p.n, col: col[p.k] || '#b5392b', f: !!place(p.id).fav, v: visitedIds.has(p.id) })));
 }
 function drawMarks() {
   const m = [];
@@ -141,12 +154,13 @@ const near = l => { const h = here(); return l.map(p => ({ p, d: O.meters(h, [p.
 const poiRow = ({ p, d }) => `<button class="row" data-poi="${esc(p.id)}"><span class="r">${fmtM(d)}</span><b>${place(p.id).fav ? '★ ' : ''}${esc(p.n)}</b><span class="mute">${esc([O.KINDS[p.k], cuText(p)].filter(Boolean).join(' · '))}</span><br>${statusHtml(p)}</button>`;
 
 function render() {
-  document.querySelectorAll('#nav button').forEach(b => b.setAttribute('aria-current', b.dataset.go === view));
+  document.querySelectorAll('#nav button').forEach(b => b.setAttribute('aria-current', b.dataset.go === ({ favs: 'list', tour: 'list', poi: 'list', nav: 'list', parkOne: 'park', foodmap: 'diary' }[view] || view)));
   ['parks', 'parks-t'].forEach(l => map.getLayer(l) && map.setLayoutProperty(l, 'visibility', view === 'park' ? 'visible' : 'none'));
-  if (view !== 'cards') C.hide();
+  if (view !== 'cards') C.hide(); if (view !== 'diary') D.hide(); if (view !== 'foodmap') photoMarks([]);
+  visitedIds = D.visited();
   const f = filtered(); drawPois(f.l); drawMarks();
   const top = body.scrollTop;
-  ({ list: () => viewList(f), favs: viewFavs, park: viewPark, areas: viewAreas, poi: viewPoi, parkOne: viewParkOne, nav: viewNav, tour: viewTour, cards: () => C.show(toast) })[view]();
+  ({ list: () => viewList(f), favs: viewFavs, park: viewPark, areas: viewAreas, poi: viewPoi, parkOne: viewParkOne, nav: viewNav, tour: viewTour, cards: () => C.show(toast), diary: () => D.show(), foodmap: viewFoodMap })[view]();
   body.scrollTop = top;
 }
 function go(v, s) { view = v; body.scrollTop = 0; if (s) sheet(s); render(); body.scrollTop = 0; }
@@ -167,7 +181,7 @@ function viewPoi() {
   body.innerHTML = `<button class="back" data-go="list">‹ Alle Lokale</button><h1>${esc(p.n)}</h1><p class="mute">${esc([O.KINDS[p.k], cuText(p), pos && fmtM(O.meters(pos.p, [p.x, p.y]))].filter(Boolean).join(' · '))}</p><p>${statusHtml(p)}</p>
   <div class="btns"><button class="btn main" data-act="route">Route</button><button class="btn" data-act="fav" aria-pressed="${!!u.fav}">${u.fav ? '★ Gemerkt' : '☆ Merken'}</button><button class="btn" data-act="parken">Parkplätze</button></div>
   <dl>${dl.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>
-  <h2><label for="note">Meine Notiz</label></h2><textarea id="note" placeholder="Was war gut? Was kostet es?">${esc(u.note)}</textarea>
+  <h2>Meine Besuche</h2><div class="strip">${D.ofPlace(p.id).map(e => `<button data-visit="${e.id}">${e.thumb ? `<img src="${thumbUrl(e)}" alt="${esc(e.dish || 'Besuch')}">` : `<span>${esc(e.dish || 'Besuch')}</span>`}</button>`).join('')}</div><button class="btn" data-act="visit">Besuch mit Foto eintragen</button><h2><label for="note">Meine Notiz</label></h2><textarea id="note" placeholder="Was war gut? Was kostet es?">${esc(u.note)}</textarea>
   <p class="mute">Stand der Daten: ${oldest() ? fmtD(oldest()) : 'unbekannt'}. Zeiten können veraltet sein, besonders an Feiertagen. Ruf im Zweifel an.</p><div id="near"></div>`;
   $('#note').oninput = e => { user.places[p.id] = { ...place(p.id), note: e.target.value, p }; saveUser(); };
 }
@@ -213,7 +227,7 @@ function calc(fit) {
   if (nav.r.error) { drawRoute([]); return; }
   drawRoute([nav.r.coords]); if (fit) fitTo(nav.r.coords);
 }
-function fitTo(c) { const b = new ml.LngLatBounds(c[0], c[0]); c.forEach(p => b.extend(p)); map.fitBounds(b, { padding: { top: 130, bottom: innerHeight * .42 + 30, left: 40, right: 40 }, maxZoom: 17, duration: 500 }); }
+function fitTo(c, top = 130) { const b = new ml.LngLatBounds(c[0], c[0]); c.forEach(p => b.extend(p)); map.fitBounds(b, { padding: { top, bottom: innerHeight * .42 + 30, left: 40, right: 40 }, maxZoom: 17, duration: 500 }); }
 function progress() {
   if (!nav || !nav.live || !nav.r || nav.r.error || !pos) return;
   const c = nav.r.coords; let bi = 0, bd = 1e9, bt = 0;
@@ -293,7 +307,7 @@ async function viewAreas() {
     body.innerHTML = `<h1>Offline-Karten</h1><p class="mute">${total ? fmtB(total) + ' belegt' : 'Noch nichts geladen'}${free ? ' · ' + fmtB(free) + ' für die App verfügbar' : ''}</p>${O.AREAS.map(a => {
       const p = packs[a.id], r = remote?.[a.id], neu = p && r && r.date > p.date;
       return `<div class="area"><b>${a.name}</b><br><span class="mute">${p ? `${p.n} Lokale · ${fmtB(p.bytes)} · Stand ${fmtD(p.date)}` : r ? `${fmtB(r.bytes)} zum Laden` : 'Grösse steht nach dem Laden hier'}</span>${busy?.id === a.id ? `<div class="bar"><i style="width:${busy.f * 100}%"></i></div><p>${esc(busy.t)} …</p>` : `<div class="btns"><button class="btn ${p && !neu ? '' : 'main'}" data-load="${a.id}" ${busy ? 'disabled' : ''}>${p ? (neu ? 'Neue Daten laden' : 'Aktualisieren') : 'Laden'}</button>${p ? `<button class="btn red" data-del="${a.id}">Löschen</button>` : ''}</div>`}</div>`;
-    }).join('')}<h2>Datenschutz</h2><p>Dein Standort bleibt auf diesem Handy. Die App sendet ihn nirgendwohin und kennt weder Konto noch Werbung noch Statistik. Favoriten, Notizen, Autostandort und Sammelkarten liegen nur im Speicher dieses Browsers.</p><p class="mute">Wer dein entsperrtes Handy in der Hand hat, kann sie sehen. Beim Laden der Karten sieht GitHub wie jede Website deine IP-Adresse.</p><div class="btns"><button class="btn red" data-act="wipe">Meine Daten löschen</button></div><p class="mute">Karten und Lokale: © OpenStreetMap-Mitwirkende, Lizenz ODbL.</p>`;
+    }).join('')}<h2>Datenschutz</h2><p>Dein Standort bleibt auf diesem Handy. Die App sendet ihn nirgendwohin und kennt weder Konto noch Werbung noch Statistik. Favoriten, Notizen, Tagebuch mit Fotos, Autostandort und Sammelkarten liegen nur im Speicher dieses Browsers.</p><p class="mute">Wer dein entsperrtes Handy in der Hand hat, kann sie sehen. Beim Laden der Karten sieht GitHub wie jede Website deine IP-Adresse.</p><div class="btns"><button class="btn red" data-act="wipe">Meine Daten löschen</button></div><p class="mute">Karten und Lokale: © OpenStreetMap-Mitwirkende, Lizenz ODbL.</p>`;
   };
   draw(); const e = await navigator.storage?.estimate?.(); if (e && view === 'areas') { const f = e.quota - e.usage; if (f !== free) { free = f; const t = body.scrollTop; draw(); body.scrollTop = t; } }
 }
@@ -304,7 +318,7 @@ function chips() {
   const cs = Object.keys(count).filter(c => count[c] > 1 || O.CUISINES[c]).sort((a, b) => O.cuisineName(a).localeCompare(O.cuisineName(b), 'de'));
   const chip = (k, v, n, on) => `<button class="chip" data-f="${k}" data-v="${v}" aria-pressed="${on}">${n}</button>`;
   const left = $('#chips').scrollLeft;
-  $('#chips').innerHTML = chip('open', '', 'Jetzt offen', flt.open) + `<select class="chip ${flt.cu ? 'on' : ''}" id="cu" aria-label="Küche"><option value="">Küche</option>${cs.map(c => `<option value="${esc(c)}" ${c === flt.cu ? 'selected' : ''}>${esc(O.cuisineName(c))} (${count[c]})</option>`).join('')}</select>` + [['restaurant', 'Restaurants'], ['fast_food', 'Imbiss'], ['cafe', 'Cafés'], ['bar', 'Bars']].map(([v, n]) => chip('kind', v, n, flt.kind === v)).join('') + chip('veg', '', 'Vegetarisch', flt.veg) + chip('vgn', '', 'Vegan', flt.vgn);
+  $('#chips').innerHTML = `<button class="chip" data-act="favs">★ Favoriten</button>` + chip('open', '', 'Jetzt offen', flt.open) + `<select class="chip ${flt.cu ? 'on' : ''}" id="cu" aria-label="Küche"><option value="">Küche</option>${cs.map(c => `<option value="${esc(c)}" ${c === flt.cu ? 'selected' : ''}>${esc(O.cuisineName(c))} (${count[c]})</option>`).join('')}</select>` + [['restaurant', 'Restaurants'], ['fast_food', 'Imbiss'], ['cafe', 'Cafés'], ['bar', 'Bars']].map(([v, n]) => chip('kind', v, n, flt.kind === v)).join('') + chip('veg', '', 'Vegetarisch', flt.veg) + chip('vgn', '', 'Vegan', flt.vgn);
   $('#chips').scrollLeft = left;
   $('#cu').onchange = e => { flt.cu = e.target.value; chips(); go('list'); };
 }
@@ -315,11 +329,12 @@ $('#chips').onclick = e => {
 };
 let qt; $('#q').oninput = () => { clearTimeout(qt); qt = setTimeout(() => go('list', $('#q').value ? 'high' : 'mid'), 180); };
 $('#q').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
-const findPoi = id => data.pois.find(p => p.id === id) || user.places[id]?.p;
+const findPoi = id => data.pois.find(p => p.id === id) || user.places[id]?.p || D.entries().find(e => e.p?.id === id)?.p;
 function openPlace(p, v) { cur = p; nav = null; drawRoute([]); go(v, 'mid'); follow = false; map.easeTo({ center: [p.x, p.y], zoom: Math.max(map.getZoom(), 16), offset: [0, -innerHeight * .15] }); }
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
   if (d.go) { if (d.go !== 'poi') cur = null; nav = null; pickStart = null; drawRoute([]); if (d.go === 'areas' && navigator.onLine) loadRemote().then(() => view === 'areas' && render()); return go(d.go, d.go === 'areas' ? 'high' : 'mid'); }
+  if (d.visit) { D.open(d.visit); return go('diary', 'mid'); }
   if (d.poi) return openPlace(findPoi(d.poi), 'poi');
   if (d.park) return openPlace(data.parks.find(p => p.id === d.park), 'parkOne');
   if (d.street) { const s = O.search($('#q').value, data.pois, streets).streets[d.street]; follow = false; sheet('low'); return map.easeTo({ center: s.p, zoom: 16.5 }); }
@@ -330,7 +345,9 @@ document.addEventListener('click', e => {
     route: () => startRoute([cur.x, cur.y], cur.n || parkTitle(cur)),
     fav: () => { user.places[cur.id] = { ...place(cur.id), fav: !place(cur.id).fav, p: cur }; saveUser(); render(); },
     parken: nearParking,
-    wipe: async () => { if (!confirm('Favoriten, Notizen, Autostandort und alle Sammelkarten endgültig löschen? Die Karten von Berlin bleiben.')) return; await clear('user'); await clear('cards'); user = { places: {}, car: null }; C.reset(); shownKey = '\0'; render(); toast('Alles Persönliche ist gelöscht.'); },
+    visit: () => { D.start(cur); go('diary', 'mid'); $('#diary').scrollTop = 0; },
+    favs: () => go('favs', 'mid'),
+    wipe: async () => { if (!confirm('Favoriten, Notizen, Tagebuch, Autostandort und alle Sammelkarten endgültig löschen? Die Karten von Berlin bleiben.')) return; await clear('user'); await clear('cards'); await clear('food'); D.reset(); user = { places: {}, car: null }; C.reset(); shownKey = '\0'; render(); toast('Alles Persönliche ist gelöscht.'); },
     pick: () => { pickStart = true; sheet('low'); toast('Tippe auf der Karte auf deinen Startpunkt.'); render(); },
     navEnd: () => { nav = null; pickStart = null; drawRoute([]); go(cur ? (cur.k === 'parken' || cur.k === 'laden' ? 'parkOne' : 'poi') : 'list', 'mid'); },
     carHere: () => { const p = pos ? pos.p : map.getCenter().toArray(); user.car = { p, at: Date.now() }; saveUser(); render(); toast(pos ? 'Parkplatz an deinem Standort gespeichert.' : 'Parkplatz in der Kartenmitte gespeichert, weil dein Standort noch nicht bekannt ist.'); },
@@ -357,7 +374,17 @@ if ('serviceWorker' in navigator) { const old = !!navigator.serviceWorker.contro
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => toast('Offline-Modus nicht möglich. Öffne die Seite über https.'));
 sheet('mid'); chips();
 try { user = { places: {}, car: null, ...(await get('user', 'main')) }; } catch { toast('Der Browser erlaubt kein Speichern. Im Privatmodus geht die App nicht offline.'); }
-await loadPacks(); render();
+D.setup({
+  toast, pois: () => data.pois, pos: () => pos && pos.p, openPoi: p => openPlace(p, 'poi'),
+  changed: () => { shownKey = '\0'; visitedIds = D.visited(); drawPois(filtered().l); },
+  showMap: at => { go('foodmap', 'low'); follow = false; const l = at ? [at] : D.mapItems().map(i => i.at); if (l.length === 1) map.easeTo({ center: l[0], zoom: 16 }); else if (l.length) fitTo(l, 210); },
+  newCard: async (b, preset) => { await C.fromPhoto(b, preset); go('cards', 'mid'); $('#cards').scrollTop = 0; },
+  share: async (b, n) => { C.shareFile(new File([await toJpeg(b)], n, { type: 'image/jpeg' }), 'Foto gespeichert.'); },
+  backup: async pw => { toast('Sicherung wird erstellt …'); try { const b = await B.make(pw); await C.shareFile(new File([b], `berlin-tagebuch-${new Date().toISOString().slice(0, 10)}${pw ? '-geschuetzt' : ''}.bin`, { type: 'application/octet-stream' }), 'Sicherung gespeichert.'); } catch { toast('Die Sicherung hat nicht geklappt.'); } },
+  restore: async (f, pw) => { try { const n = await B.load(f, pw); user = { places: {}, car: null, ...(await get('user', 'main')) }; D.reset(); C.reset(); await D.load(); shownKey = '\0'; render(); toast(n ? `Sicherung geladen: ${n} Einträge übernommen.` : 'Alles aus der Sicherung ist schon da.'); } catch (e) { toast({ passwort: 'Diese Sicherung ist geschützt. Gib zuerst das Passwort ein.', falsch: 'Das Passwort stimmt nicht.' }[e.message] || 'Diese Datei ist keine gültige Sicherung.'); } },
+});
+async function toJpeg(b) { const i = await createImageBitmap(b), c = Object.assign(document.createElement('canvas'), { width: i.width, height: i.height }); c.getContext('2d').drawImage(i, 0, 0); return C.blobOf(c, 'image/jpeg', .9); }
+await D.load().catch(() => {}); await loadPacks(); render();
 if (noMap) toast('Dieser Browser kann die Karte nicht zeichnen. Suche und Wegbeschreibung gehen trotzdem. Am besten Chrome aktualisieren.');
 import('./opening_hours.js').then(m => { OH = m.default; if (['list', 'poi', 'favs'].includes(view) && document.activeElement?.id !== 'note') render(); });
 if (navigator.onLine) loadRemote().then(() => { if (view === 'areas') render(); if (remote && Object.entries(packs).some(([k, p]) => remote[k]?.date > p.date)) toast('Neue Karten verfügbar. Lade sie unter „Offline“.'); });

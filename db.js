@@ -1,7 +1,7 @@
 // Speicher auf dem Gerät. Nichts davon verlässt das Handy.
 const dbp = new Promise((ok, no) => {
-  const r = indexedDB.open('berlin-offline', 2);
-  r.onupgradeneeded = () => { for (const s of ['packs', 'user', 'cards']) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s); };
+  const r = indexedDB.open('berlin-offline', 3);
+  r.onupgradeneeded = () => { for (const s of ['packs', 'user', 'cards', 'food']) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s); };
   r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); ok(r.result); };
   r.onerror = () => no(r.error);
 });

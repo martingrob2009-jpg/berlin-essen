@@ -22,6 +22,10 @@ Der Lauf holt die Berlin-Daten bei Geofabrik und wiederholt das jeden Montag. Kl
 
 Der Standort wird nur auf dem Handy benutzt und nie gesendet. Eine Sicherheitsregel in `index.html` (Content-Security-Policy) lässt nur Verbindungen zur eigenen Adresse und zu Open Food Facts zu. Dorthin geht nur die Nummer eines Strichcodes, wenn man einen fotografiert. Aus Fotos werden Kameradaten wie GPS entfernt.
 
+## Food-Tagebuch
+
+Einträge mit mehreren Fotos, Lokal, Gericht, Preis, Datum, vier Teilbewertungen und Erinnerung. Dazu eine Food-Karte mit den eigenen Fotos und Sammelkarten aus Gerichten. Gerichte erkennt die App nicht im Bild, sie schlägt sie nach der Küche des Lokals vor. Die Sicherung ist eine Datei, auf Wunsch mit AES-256 verschlüsselt. Eine automatische Cloud gibt es nicht.
+
 ## Dosen-Sammlung
 
 Foto machen, Umriss anpassen, Angaben prüfen, speichern. Karten lassen sich als PNG teilen. Es geht ums Sammeln von Verpackungsdesigns.

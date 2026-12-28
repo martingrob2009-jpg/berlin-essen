@@ -84,3 +84,29 @@ label.opt input[type=checkbox]{width:22px;height:22px;accent-color:var(--tile)}
 .end{padding-bottom:20px}
 #cards{z-index:4}#nav{z-index:5}#toast{z-index:6}
 #prev::after{opacity:.4}#cards:not([hidden])~#toast{bottom:auto;top:calc(12px + env(safe-area-inset-top,0px));background:#3a474b}
+.stars{display:flex}.stars button{width:36px;height:44px;font-size:25px;color:#c9ccc2;padding:0}.stars button[aria-pressed=true]{color:#c98f00}
+#diary{position:absolute;inset:0 0 calc(var(--nav) + var(--safe));overflow-y:auto;overflow-x:hidden;z-index:4;background:#f6f3ea;padding:calc(18px + env(safe-area-inset-top,0px)) 16px 24px}
+#diary>*{max-width:620px;margin-left:auto;margin-right:auto}
+#diary h1{font:600 30px/1.15 "Noto Serif",Georgia,serif;letter-spacing:-.01em;margin-bottom:6px;overflow-wrap:anywhere}
+#diary input:not([type=checkbox]):not([type=file]),#diary select,#diary textarea{width:100%;min-height:46px;padding:8px 12px;border:1px solid #aeb0a2;border-radius:8px;background:#fff}
+#diary .f{color:var(--mute)}#diary .f input,#diary .f textarea{color:var(--ink)}
+#diary details{margin:10px 0}#diary summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:600}
+.month{font:600 20px "Noto Serif",Georgia,serif!important;margin:26px 0 12px!important}
+.visit{position:relative;display:block;width:calc(100% + 32px);margin:0 -16px 14px;padding:0;overflow:hidden;background:#22302b;color:#fff;text-align:left;opacity:0;transform:translateY(28px);transition:opacity .5s,transform .6s cubic-bezier(.2,.7,.2,1)}
+.visit.in{opacity:1;transform:none}.visit img{display:block;width:100%;aspect-ratio:4/5;max-height:72vh;object-fit:cover;transform:scale(1.08);transition:transform 1.2s cubic-bezier(.2,.7,.2,1)}.visit.in img{transform:none}
+.noimg{display:block;height:150px}
+.visit .cap{position:absolute;left:0;right:0;bottom:0;padding:70px 18px 18px;background:linear-gradient(#0000,#000b)}
+.visit .cap b{display:block;font:600 27px/1.15 "Noto Serif",Georgia,serif}.visit .cap span{font-size:15px}
+.badge,.visit .count{position:absolute;top:14px;padding:6px 10px;background:#000a;border-radius:6px;font-size:15px}.badge{right:14px}.badge:empty{display:none}.visit .count{left:14px}
+.reel{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;margin:4px -16px 10px!important;max-width:none!important;scrollbar-width:none}.reel img{flex:0 0 100%;width:100%;max-height:68vh;object-fit:cover;aspect-ratio:4/5;scroll-snap-align:center;animation:zoomin .6s cubic-bezier(.2,.7,.2,1)}
+@keyframes zoomin{from{opacity:0;transform:scale(1.05)}}
+.heart{color:var(--red)}.memo{font:18px/1.55 "Noto Serif",Georgia,serif;margin:16px 0}.link{padding:8px 0;color:#174f9e;font-weight:600;text-align:left}
+.scores{display:grid;grid-template-columns:auto 1fr 20px;gap:10px 12px;align-items:center;margin:14px 0}.scores i{height:8px;border-radius:4px;background:linear-gradient(90deg,var(--tile) var(--v),#dcdacd var(--v))}
+.rate{display:flex;justify-content:space-between;align-items:center}.stars button{width:42px}
+#diary .chip{background:#e6e3d6;box-shadow:none}
+#diary .extra img{width:120px;height:120px}
+.strip{display:flex;gap:10px;overflow-x:auto;margin:8px 0 12px}.strip button{flex:none;padding:0}.strip img,.strip span{width:92px;height:92px;border-radius:10px;object-fit:cover;display:grid;place-items:center;background:#e6e3d6;font-size:14px;overflow:hidden}
+.photo{width:62px;height:62px;padding:0;border:3px solid #fff;border-radius:12px;background:var(--tile);box-shadow:0 3px 10px #0006;overflow:visible}.photo img{width:100%;height:100%;object-fit:cover;border-radius:9px;display:block}.photo i{position:absolute;right:-9px;top:-9px;min-width:24px;padding:4px 6px;border-radius:12px;background:var(--sign);color:#1a1a10;font:700 13px/1.2 system-ui}
+@media(prefers-reduced-motion:reduce){.visit,.visit img{opacity:1;transform:none}.reel img{animation:none}}
+#diary:not([hidden])~#toast{bottom:auto;top:calc(12px + env(safe-area-inset-top,0px))}
+#diary summary{list-style:none}#diary summary::after{content:"";margin-left:8px;border:6px solid #0000;border-top-color:currentColor;transform:translateY(3px)}#diary details[open] summary::after{transform:translateY(-3px) rotate(180deg)}
