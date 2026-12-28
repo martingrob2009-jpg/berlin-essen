@@ -345,13 +345,14 @@ async function download(area, quiet) {
   }
 }
 // Aktualisiert geladene Stadtteile von selbst: im WLAN immer, über Mobilfunk nur mit Hinweis
+const fresher = (r, p) => r.date > p.date || (r.date === p.date && r.hash !== p.hash);
 let syncing = false, lastSync = 0, told = false;
 async function autoSync() {
   if (syncing || busy || !navigator.onLine || document.hidden || Date.now() - lastSync < 30 * 6e4 || !Object.keys(packs).length) return; syncing = true;
   try {
     await loadRemote(); if (!remote) return; lastSync = Date.now(); const c = navigator.connection, mobile = c && (c.type === 'cellular' || c.saveData); let n = 0;
     for (const a of O.AREAS) {
-      const p = packs[a.id], r = remote[a.id]; if (!p || !r || r.date <= p.date) continue;
+      const p = packs[a.id], r = remote[a.id]; if (!p || !r || !fresher(r, p)) continue;
       if (p.hash && p.hash === r.hash) { await put('packs', a.id, { ...(await get('packs', a.id)), date: r.date }); p.date = r.date; continue; } // nichts geändert, nichts laden
       if (mobile) { if (!told) toast('Neue Karten verfügbar. Die App lädt sie im nächsten WLAN.'); told = true; return; }
       if (nav) { lastSync = 0; return; } // nicht mitten in einer Route
@@ -373,7 +374,7 @@ async function viewAreas() {
   const draw = () => {
     const total = Object.values(packs).reduce((a, p) => a + p.bytes, 0);
     body.innerHTML = `<h1>Offline-Karten</h1><p class="mute">${total ? fmtB(total) + ' belegt' : 'Noch nichts geladen'}${free ? ' · ' + fmtB(free) + ' für die App verfügbar' : ''}${syncAt ? '<br>Zuletzt abgeglichen: ' + new Date(syncAt).toLocaleString('de-CH', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : ''}</p><p class="mute">Im WLAN hält die App geladene Stadtteile selbst aktuell. Lade nur, was du brauchst, dann startet sie schneller.</p>${O.AREAS.map(a => {
-      const p = packs[a.id], r = remote?.[a.id], neu = p && r && r.date > p.date;
+      const p = packs[a.id], r = remote?.[a.id], neu = p && r && r.hash !== p.hash;
       return `<div class="area"><b>${a.name}</b><br><span class="mute">${p ? `${p.n} Lokale · ${fmtB(p.bytes)} · Stand ${fmtD(p.date)}` : r ? `${fmtB(r.bytes)} zum Laden` : 'Grösse steht nach dem Laden hier'}</span>${busy?.id === a.id ? `<div class="bar"><i style="width:${busy.f * 100}%"></i></div><p>${esc(busy.t)} …</p>` : `<div class="btns"><button class="btn ${p && !neu ? '' : 'main'}" data-load="${a.id}" ${busy ? 'disabled' : ''}>${p ? (neu ? 'Neue Daten laden' : 'Aktualisieren') : 'Laden'}</button>${p ? `<button class="btn red" data-del="${a.id}">Löschen</button>` : ''}</div>`}</div>`;
     }).join('')}<h2>Datenschutz</h2><p>Dein Standort bleibt auf diesem Handy. Die App sendet ihn nirgendwohin und kennt weder Konto noch Werbung noch Statistik. Favoriten, Notizen, Tagebuch mit Fotos, Autostandort und Sammelkarten liegen nur im Speicher dieses Browsers.</p><p class="mute">Wer dein entsperrtes Handy in der Hand hat, kann sie sehen. Wetter und Verkehr fragt die App immer für ganz Berlin ab, bei Bus und Bahn nur die Haltestellen, die du eintippst. Diese Dienste und GitHub sehen wie jede Website deine IP-Adresse.</p><div class="btns"><button class="btn red" data-act="wipe">Meine Daten löschen</button></div><p class="mute">Karten und Lokale: © OpenStreetMap-Mitwirkende, Lizenz ODbL.</p>`;
   };
