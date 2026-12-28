@@ -51,7 +51,7 @@ export function addTips(packs, elements, tips) {
     const re = new RegExp(t.re, 'i'), info = { tx: t.t, ...(t.pr !== undefined && { pr: t.pr }), ...(t.ayce && { ayce: 1 }), ...(t.tip && { tip: 1 }), ...(t.st && { st: t.st }), ...(t.q && { q: t.q }) }; let n = 0;
     for (const { pack } of packs) for (const p of pack.pois) if (re.test(p.n) && (p.g || 'essen') === t.g) { Object.assign(p, info); n++; }
     if (!n && (t.adr || t.pos)) {
-      const c = !t.adr ? [] : elements.filter(e => e.tags?.['addr:street'] === t.adr[0] && nr(e.tags['addr:housenumber']).split(/[,;–-]/).some(h => h === nr(t.adr[1]) || parseInt(h) === t.adr[1])), e = c[0], pt = e ? at(e) : t.pos;
+      const c = !t.adr ? [] : elements.filter(e => e.tags?.['addr:street'] === t.adr[0] && nr(e.tags['addr:housenumber']).split(/[,;–-]/).some(h => h === nr(t.adr[1]) || parseInt(h) === t.adr[1])), e = c[0], pt = (e && at(e)) || t.pos;
       if (pt) for (const { area, pack } of packs) { const [s, w, nn, o] = area.bbox; if (pt[1] >= s && pt[1] <= nn && pt[0] >= w && pt[0] <= o) { pack.pois.push({ id: 't' + i + '_' + t.re.length, n: t.n, k: t.k, ...(t.g !== 'essen' && { g: t.g }), ...(t.cu && { cu: t.cu }), x: +pt[0].toFixed(6), y: +pt[1].toFixed(6), ...(t.adr && { adr: t.adr.join(' ') }), ...info }); n++; } }
     }
     log.push(`TIPP ${n ? 'ok ' + n : 'FEHLT'} ${t.n}`);

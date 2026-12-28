@@ -39,11 +39,12 @@ function status(p) {
   try {
     const now = new Date();
     if (o.getUnknown(now)) return { unklar: true };
-    const next = o.getNextChange(now), open = o.getState(now);
+    const next = o.getNextChange(now, new Date(+now + 9 * 864e5)), open = o.getState(now);
     const when = next && (next.toDateString() === now.toDateString() ? '' : next.toLocaleDateString('de-CH', { weekday: 'short' }) + ' ') + next.toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' });
     return { open, when };
   } catch { return null; }
 }
+const isOpen = p => { const o = hours(p); if (!o) return false; try { const n = new Date(); return o.getState(n) && !o.getUnknown(n); } catch { return false; } };
 const statusHtml = p => { const s = status(p); return !s ? '<span class="mute">Öffnungszeiten unbekannt</span>' : s.unklar ? '<span class="mute">Öffnung heute unklar</span>' : s.open ? `<span class="offen">Offen${s.when ? ' bis ' + s.when : ''}</span>` : `<span class="zu">Geschlossen</span>${s.when ? ` <span class="mute">öffnet ${s.when}</span>` : ''}`; };
 
 // ---------- Karte ----------
@@ -137,7 +138,7 @@ function filtered() {
   if (flt.veg) l = l.filter(p => p.veg); if (flt.vgn) l = l.filter(p => p.vgn); if (flt.out) l = l.filter(p => p.out);
   if (flt.ayce) l = l.filter(p => p.ayce); if (flt.tip) l = l.filter(p => p.tip); if (flt.max) l = l.filter(p => { const c = cost(p); return c && c.v <= (flt.max < 0 ? 0 : flt.max); });
   if (flt.cu) l = l.filter(p => p.cu && p.cu.includes(flt.cu));
-  if (flt.open) l = l.filter(p => status(p)?.open);
+  if (flt.open) l = l.filter(isOpen);
   return { l, s };
 }
 const near = l => { const h = here(); return l.map(p => ({ p, d: O.meters(h, [p.x, p.y]) })).sort((a, b) => a.d - b.d); };
@@ -231,7 +232,7 @@ function startRoute(target, name) {
 function calc(fit) {
   if (nav.mode === 'auto') return calcCar(fit);
   nav.r = O.route(graph(nav.mode), nav.from, nav.to); nav.alt = null; said = '';
-  if (!nav.r.error && nav.r.dist > 250) { const a = O.route(graph(nav.mode), nav.from, nav.to, new Set(nav.r.edges)), alt = nav.r.edges.filter(e => a.edges?.includes(e)).length; if (!a.error && alt < nav.r.edges.length * .8) nav.alt = a; } nav.step = 0; nav.left = nav.r.dist; nav.at = Date.now();
+  if (!nav.r.error && nav.r.dist > 250) { const a = O.route(graph(nav.mode), nav.from, nav.to, new Set(nav.r.edges)), alt = nav.r.edges.filter(e => a.edges?.includes(e)).length; if (!a.error && alt < nav.r.edges.length * .8 && Math.abs(a.dist - nav.r.dist) > 40) nav.alt = a; } nav.step = 0; nav.left = nav.r.dist; nav.at = Date.now();
   if (nav.r.error) { drawRoute([]); return; }
   drawRoute([nav.r.coords]); if (fit) fitTo(nav.r.coords);
 }
@@ -467,7 +468,7 @@ $('#menu').onclick = e => {
 map.on('movestart', () => { $('#menu').hidden = true; }); sys.addEventListener('change', () => applyLook());
 // Würfel: zufälliger Ort, passend zu Bereich, Budget und Filtern
 $('#dice').onclick = () => {
-  const h = here(), l = filtered().l.filter(p => O.meters(h, [p.x, p.y]) < 2500), open = l.filter(p => status(p)?.open), pool = open.length ? open : l; if (!pool.length) return toast('Hier in der Nähe passt nichts. Nimm einen Filter weg.');
+  const h = here(), l = filtered().l.filter(p => O.meters(h, [p.x, p.y]) < 2500).sort(() => Math.random() - .5).slice(0, 150), open = l.filter(isOpen), pool = open.length ? open : l; if (!pool.length) return toast('Hier in der Nähe passt nichts. Nimm einen Filter weg.');
   openPlace(pool[Math.floor(Math.random() * pool.length)], 'poi'); toast(open.length ? 'Wie wäre es damit? Hat gerade offen.' : 'Wie wäre es damit? Schau zuerst, wann es öffnet.');
 };
 try { look = { ...look, ...(await get('user', 'look')) }; } catch { /* Standard bleibt */ }
