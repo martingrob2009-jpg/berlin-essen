@@ -5,6 +5,7 @@ import * as C from './cards.js';
 import * as D from './diary.js';
 import * as B from './backup.js';
 import * as L from './live.js';
+import * as K from './look.js';
 
 ml.setWorkerUrl(new URL('./maplibre-gl-worker.js', import.meta.url).href);
 const $ = s => document.querySelector(s), body = $('#body');
@@ -49,55 +50,35 @@ const statusHtml = p => { const s = status(p); return !s ? '<span class="mute">�
 const fc = f => ({ type: 'FeatureCollection', features: f });
 const src = () => ({ type: 'geojson', data: fc([]), tolerance: .3 });
 const font = ['Roboto', 'sans-serif'];
-const width = (a, b, c) => ['interpolate', ['exponential', 1.6], ['zoom'], 12, a, 16, b, 19, c];
-const col = { restaurant: '#b5392b', fast_food: '#c9701a', cafe: '#7a5230', bar: '#6b3f8f', pub: '#6b3f8f', biergarten: '#6b3f8f', food_court: '#c9701a', ice_cream: '#c04a80' };
-const road = (id, classes, color, w, extra = {}) => ({ id, type: 'line', source: 'roads', filter: ['in', ['get', 'c'], ['literal', classes]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': color, 'line-width': w }, ...extra });
+let look = { theme: 'auto', d3: false, bahn: true };
+const sys = matchMedia('(prefers-color-scheme: dark)'), night = () => look.theme === 'nacht' || (look.theme === 'auto' && sys.matches);
 // Ohne WebGL2 gibt es keine Karte, Suche, Listen und Wegbeschreibung laufen trotzdem
 let noMap = false;
 function makeMap(o) {
   try { return new ml.Map(o); } catch {
     noMap = true; $('#map').textContent = ''; let c = o.center, z = o.zoom;
     const nix = () => {}, move = v => { if (v.center) c = v.center; if (v.zoom) z = v.zoom; };
-    return { addControl: nix, on: nix, once: (e, f) => f(), touchZoomRotate: { disableRotation: nix }, getSource: () => ({ setData: nix }), getLayer: nix, setLayoutProperty: nix, getCenter: () => ({ toArray: () => c }), getZoom: () => z, easeTo: move, fitBounds: nix };
+    return { addControl: nix, on: nix, once: (e, f) => f(), touchZoomRotate: { disableRotation: nix, enableRotation: nix }, getSource: () => ({ setData: nix }), getLayer: nix, setLayoutProperty: nix, setPaintProperty: nix, touchPitch: { enable: nix, disable: nix }, getCenter: () => ({ toArray: () => c }), getZoom: () => z, easeTo: move, fitBounds: nix };
   }
 }
 const map = makeMap({
-  container: 'map', center: [13.3777, 52.5163], zoom: 14, minZoom: 10, maxZoom: 19.5, attributionControl: false, dragRotate: false, pitchWithRotate: false,
-  style: {
-    version: 8,
-    sources: Object.fromEntries(['areas', 'rails', 'roads', 'pois', 'parks', 'route', 'marks'].map(k => [k, src()])),
-    layers: [
-      { id: 'bg', type: 'background', paint: { 'background-color': '#efece3' } },
-      { id: 'gruen', type: 'fill', source: 'areas', filter: ['==', ['get', 'k'], 'gruen'], paint: { 'fill-color': '#cfe0bd' } },
-      { id: 'wasser', type: 'fill', source: 'areas', filter: ['==', ['get', 'k'], 'wasser'], paint: { 'fill-color': '#a9cbdc' } },
-      { id: 'haus', type: 'fill', source: 'areas', filter: ['==', ['get', 'k'], 'haus'], minzoom: 14, paint: { 'fill-color': '#ddd7ca', 'fill-outline-color': '#c9c2b2' } },
-      { id: 'rails', type: 'line', source: 'rails', paint: { 'line-color': '#a5a29a', 'line-width': 1.4, 'line-dasharray': [4, 2] } },
-      road('weg', ['weg', 'treppe'], '#b59f7c', width(.3, 1.2, 4), { minzoom: 14.5 }),
-      road('case', ['gross', 'mittel', 'klein', 'fuss'], '#c4bba8', width(1.4, 9.5, 34)),
-      road('klein', ['zufahrt', 'klein', 'fuss'], '#ffffff', ['interpolate', ['exponential', 1.6], ['zoom'], 12, .8, 16, ['match', ['get', 'c'], 'zufahrt', 3, 7.5], 19, ['match', ['get', 'c'], 'zufahrt', 12, 30]]),
-      road('mittel', ['mittel'], '#fff6cf', width(1.6, 9, 34)),
-      road('gross', ['gross'], '#f8d989', width(2.4, 11, 40)),
-      { id: 'route-c', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#fff', 'line-width': 10 } },
-      { id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#2064c8', 'line-width': 6 } },
-      { id: 'strname', type: 'symbol', source: 'roads', filter: ['!=', ['get', 'n'], ''], minzoom: 14, layout: { 'symbol-placement': 'line', 'text-field': ['get', 'n'], 'text-font': font, 'text-size': 12.5, 'symbol-sort-key': ['match', ['get', 'c'], 'gross', 0, 'mittel', 1, 2] }, paint: { 'text-color': '#4c4a42', 'text-halo-color': '#fffdf6', 'text-halo-width': 1.6 } },
-      { id: 'parks', type: 'circle', source: 'parks', layout: { visibility: 'none' }, paint: { 'circle-radius': 11, 'circle-color': ['match', ['get', 'k'], 'laden', '#1c7a5a', '#2064c8'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5 } },
-      { id: 'parks-t', type: 'symbol', source: 'parks', layout: { visibility: 'none', 'text-field': ['match', ['get', 'k'], 'laden', 'E', 'P'], 'text-font': font, 'text-size': 14, 'text-allow-overlap': true }, paint: { 'text-color': '#fff' } },
-      { id: 'pois', type: 'circle', source: 'pois', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, ['case', ['get', 'f'], 5, 1.8], 15, ['case', ['get', 'f'], 9, 5], 18, 10], 'circle-color': ['get', 'col'], 'circle-stroke-color': ['case', ['get', 'f'], '#f4c81e', ['get', 'v'], '#1c9a63', '#fff'], 'circle-stroke-width': ['case', ['any', ['get', 'f'], ['get', 'v']], 3, 1.2] } },
-      { id: 'pois-t', type: 'symbol', source: 'pois', minzoom: 16, layout: { 'text-field': ['get', 'n'], 'text-font': font, 'text-size': 13, 'text-anchor': 'top', 'text-offset': [0, .8], 'text-max-width': 9 }, paint: { 'text-color': '#3a1f1a', 'text-halo-color': '#fff', 'text-halo-width': 1.6 } },
-      { id: 'marks', type: 'circle', source: 'marks', paint: { 'circle-radius': ['match', ['get', 'k'], 'gps', 8, 12], 'circle-color': ['match', ['get', 'k'], 'gps', '#2064c8', 'auto', '#1a2320', '#f4c81e'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } },
-      { id: 'marks-t', type: 'symbol', source: 'marks', filter: ['==', ['get', 'k'], 'auto'], layout: { 'text-field': 'Mein Auto', 'text-font': font, 'text-size': 13, 'text-offset': [0, 1.5], 'text-allow-overlap': true }, paint: { 'text-color': '#1a2320', 'text-halo-color': '#fff', 'text-halo-width': 2 } },
-    ],
-  },
+  container: 'map', center: [13.3777, 52.5163], zoom: 14.8, minZoom: 10, maxZoom: 19.5, maxPitch: 65, attributionControl: false, dragRotate: false, pitchWithRotate: false, touchPitch: false,
+  style: { version: 8, sources: Object.fromEntries(['areas', 'names', 'rails', 'roads', 'bahn', 'pois', 'stops', 'land', 'parks', 'route', 'marks'].map(k => [k, src()])), layers: K.layers(K.PAL.tag, font) },
 });
+if (!noMap) K.addImages(map);
 map.addControl(new ml.AttributionControl({ compact: true, customAttribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap-Mitwirkende</a>' }), 'bottom-left');
 map.touchZoomRotate.disableRotation();
 const loaded = new Promise(r => map.once('load', r));
-const set = (id, f) => map.getSource(id).setData(fc(f));
+const set = (id, f) => map.getSource(id)?.setData(fc(f));
 const pt = (p, props) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: p }, properties: props });
 const ln = (g, props = {}) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: g }, properties: props });
 
 function drawBase() {
-  set('areas', data.areas.map(a => ({ type: 'Feature', geometry: { type: 'Polygon', coordinates: a[3] }, properties: { k: a[1] } })));
+  set('areas', data.areas.map(a => ({ type: 'Feature', geometry: { type: 'Polygon', coordinates: a[3] }, properties: { k: a[1], h: a[4] || 12 } })));
+  const mid = g => { const xs = g.map(p => p[0]), ys = g.map(p => p[1]), a = [Math.min(...xs), Math.min(...ys)], b = [Math.max(...xs), Math.max(...ys)]; return { c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], d: O.meters(a, b) }; };
+  const nm = new Set(); set('names', data.areas.filter(a => a[2] && a[1] !== 'haus').map(a => ({ a, m: mid(a[3][0]) })).filter(x => x.m.d > 160).sort((x, y) => y.m.d - x.m.d).filter(x => !nm.has(x.a[2]) && nm.add(x.a[2])).map(x => pt(x.m.c, { k: x.a[1], n: x.a[2] })));
+  const per = {}; data.lines.forEach(l => (per[l[0].split('_')[0]] ||= []).push(l)); set('bahn', Object.values(per).flatMap(v => v.sort((a, b) => a[1].localeCompare(b[1])).map((l, i) => ln(l[3], { col: l[2], o: i - (v.length - 1) / 2 }))));
+  set('stops', data.stops.map(x => pt([x[3], x[4]], { k: x[1], n: x[2].replace(/ \(Berlin\)/, '') }))); set('land', K.LAND.map(x => pt([x[2], x[3]], { i: x[0], n: x[1] })));
   set('rails', data.rails.map(r => ln(r[1])));
   set('roads', data.roads.map(r => ln(r[5], { c: r[1], n: r[2] })));
   set('parks', data.parks.map(p => pt([p.x, p.y], { id: p.id, k: p.k })));
@@ -117,20 +98,21 @@ function viewFoodMap() {
 function drawPois(list) {
   const key = flt.mode + list.map(p => p.id + (place(p.id).fav ? '*' : '') + (visitedIds.has(p.id) ? '+' : '')).join();
   if (key === shownKey) return; shownKey = key;
-  set('pois', list.map(p => pt([p.x, p.y], { id: p.id, n: p.n, col: p.g === 'machen' ? '#1b7f86' : p.g === 'kaufen' ? '#8a2f6b' : col[p.k] || '#b5392b', f: !!place(p.id).fav, v: visitedIds.has(p.id) })));
+  set('pois', list.map(p => pt([p.x, p.y], { id: p.id, n: p.n, col: K.hue(p), i: K.glyph(p), s: (place(p.id).fav ? -9 : p.tip ? -5 : p.tx ? -4 : p.oh ? 0 : 3) + (p.x * 1e5 % 1), f: !!place(p.id).fav, v: visitedIds.has(p.id) })));
 }
+let gpsDot = null;
 function drawMarks() {
   const m = [];
   if (user.car) m.push(pt(user.car.p, { k: 'auto' }));
   if (cur) m.push(pt([cur.x, cur.y], { k: 'ziel' }));
-  if (pos) m.push(pt(pos.p, { k: 'gps' }));
+  if (!noMap) { if (pos) { if (!gpsDot) { const e = document.createElement('div'); e.className = 'dot'; gpsDot = new ml.Marker({ element: e }); } gpsDot.setLngLat(pos.p).addTo(map); } else { gpsDot?.remove(); } }
   set('marks', m);
 }
 const drawRoute = gs => set('route', gs.map(g => ln(g)));
 
 // ---------- Fenster unten ----------
 let size = 'mid';
-function sheet(s) { size = s; document.body.classList.toggle('high', s === 'high'); const h = innerHeight - 58; document.documentElement.style.setProperty('--sheet', { low: '96px', mid: Math.round(h * .42) + 'px', high: Math.round(h - 130) + 'px' }[s]); }
+function sheet(s) { size = s; document.body.classList.toggle('high', s === 'high'); if (!noMap) map.resize?.(); const h = innerHeight - 72; document.documentElement.style.setProperty('--sheet', { low: '150px', mid: Math.round(h * .42) + 'px', high: Math.round(h - 130) + 'px' }[s]); }
 let gy = null;
 $('#grip').onpointerdown = e => { gy = e.clientY; e.target.setPointerCapture(e.pointerId); };
 $('#grip').onpointerup = e => {
@@ -143,7 +125,7 @@ addEventListener('resize', () => sheet(size));
 const here = () => pos ? pos.p : map.getCenter().toArray();
 // Eigener Preis aus dem Tagebuch schlägt geprüften Preis, der schlägt die Schätzung
 function cost(p) { const own = D.ofPlace(p.id).filter(e => e.price).map(e => e.price); return own.length ? { v: own.reduce((a, b) => a + b, 0) / own.length, own: true } : O.price(p); }
-const costText = p => { const c = cost(p); return !c ? '' : c.own ? `du: ${Math.round(c.v)} €` : c.v === 0 ? 'gratis' : c.sure ? `${String(c.v).replace('.', ',')} €` : `ca. ${c.v} €`; };
+const costText = p => { const c = cost(p); return !c ? '' : c.own ? `du: ${Math.round(c.v)} €` : c.v === 0 ? 'gratis' : c.sure ? `${c.v % 1 ? c.v.toFixed(2).replace('.', ',') : c.v} €` : `ca. ${c.v} €`; };
 const cuText = p => (p.cu || []).slice(0, 3).map(O.cuisineName).join(', ');
 
 function filtered() {
@@ -162,6 +144,7 @@ const near = l => { const h = here(); return l.map(p => ({ p, d: O.meters(h, [p.
 const poiRow = ({ p, d }) => `<button class="row" data-poi="${esc(p.id)}"><span class="r">${fmtM(d)}</span><b>${place(p.id).fav ? '★ ' : ''}${esc(p.n)}</b><span class="mute">${esc([p.tip && 'Tipp', O.KINDS[p.k], cuText(p), p.ayce && 'All you can eat', costText(p)].filter(Boolean).join(' · '))}</span><br>${statusHtml(p)}</button>`;
 
 function render() {
+  $('#filters').hidden = view !== 'list' || !Object.keys(packs).length;
   document.querySelectorAll('#nav button').forEach(b => b.setAttribute('aria-current', b.dataset.go === ({ favs: 'list', tour: 'list', poi: 'list', nav: 'list', parkOne: 'park', foodmap: 'diary' }[view] || view)));
   ['parks', 'parks-t'].forEach(l => map.getLayer(l) && map.setLayoutProperty(l, 'visibility', view === 'park' ? 'visible' : 'none'));
   if (view !== 'cards') C.hide(); if (view !== 'diary') D.hide(); if (view !== 'live') L.hide(); if (view !== 'foodmap') photoMarks([]);
@@ -178,7 +161,7 @@ function viewList({ l, s }) {
   const rows = (s && s.pois.length && !s.dish ? l.slice(0, 60).map(p => ({ p, d: O.meters(here(), [p.x, p.y]) })) : near(l).slice(0, 60)).map(poiRow).join('');
   const st = s && s.streets.length ? '<h2>Strassen</h2>' + s.streets.map((x, i) => `<button class="row" data-street="${i}"><b>${esc(x.n)}</b></button>`).join('') : '';
   const what = s ? ['Treffer', 'Treffer'] : { '': ['Lokal', 'Lokale'], machen: ['Ort', 'Orte'], kaufen: ['Laden', 'Läden'] }[flt.mode];
-  body.innerHTML = `<div class="modes" role="group" aria-label="Bereich">${[['', 'Essen'], ['machen', 'Machen'], ['kaufen', 'Einkaufen']].map(([m, t]) => `<button data-area="${m}" aria-pressed="${flt.mode === m}">${t}</button>`).join('')}</div><h1>${l.length} ${what[l.length === 1 ? 0 : 1]}</h1>${flt.max && !flt.mode ? '<p class="mute">„ca.“ ist nur ein Richtwert nach Küche, pro Person mit Getränk. Preise ohne „ca.“ sind nachgeschaut oder von dir.</p>' : ''}${flt.max && flt.mode ? '<p class="mute">Orte ohne bekannten Eintritt sind ausgeblendet.</p>' : ''}${flt.ayce ? '<p class="mute">Preise und Zeiten können sich ändern, ruf vorher kurz an.</p>' : ''}${s?.dish ? '<p class="mute">Treffer nach Küche. Ob ein Lokal das Gericht wirklich hat, siehst du auf der Speisekarte.</p>' : ''}${flt.open ? '<p class="mute">Lokale ohne bekannte Öffnungszeiten sind ausgeblendet.</p>' : ''}${st && !l.length ? st : ''}${rows || (st ? '' : '<p>Nichts gefunden. Nimm einen Filter weg oder such nach etwas anderem.</p>')}${l.length ? st : ''}${l.length > 60 ? '<p class="mute">Die 60 nächsten. Verschieb die Karte oder such genauer.</p>' : ''}`;
+  body.innerHTML = `<h1>${l.length} ${what[l.length === 1 ? 0 : 1]}</h1>${flt.max && !flt.mode ? '<p class="mute">„ca.“ ist nur ein Richtwert nach Küche, pro Person mit Getränk. Preise ohne „ca.“ sind nachgeschaut oder von dir.</p>' : ''}${flt.max && flt.mode ? '<p class="mute">Orte ohne bekannten Eintritt sind ausgeblendet.</p>' : ''}${flt.ayce ? '<p class="mute">Preise und Zeiten können sich ändern, ruf vorher kurz an.</p>' : ''}${s?.dish ? '<p class="mute">Treffer nach Küche. Ob ein Lokal das Gericht wirklich hat, siehst du auf der Speisekarte.</p>' : ''}${flt.open ? '<p class="mute">Lokale ohne bekannte Öffnungszeiten sind ausgeblendet.</p>' : ''}${st && !l.length ? st : ''}${rows || (st ? '' : '<p>Nichts gefunden. Nimm einen Filter weg oder such nach etwas anderem.</p>')}${l.length ? st : ''}${l.length > 60 ? '<p class="mute">Die 60 nächsten. Verschieb die Karte oder such genauer.</p>' : ''}`;
 }
 
 function viewPoi() {
@@ -302,8 +285,8 @@ async function toggleRadar(on) {
   const W = 12.7, E = 14.1, S = 52.2, N = 52.85, m = (x, y) => [x * 111319.490793, Math.log(Math.tan((90 + y) * Math.PI / 360)) * 6378137], [a, b] = m(W, S), [c, d] = m(E, N);
   try {
     const r = await fetch(`https://maps.dwd.de/geoserver/dwd/wms?service=WMS&version=1.1.1&request=GetMap&layers=dwd:Niederschlagsradar&styles=&srs=EPSG:3857&bbox=${[a, b, c, d]}&width=700&height=${Math.round(700 * (d - b) / (c - a))}&format=image/png&transparent=true&t=${Math.floor(Date.now() / 3e5)}`, { signal: AbortSignal.timeout(20000) }), bl = await r.blob(); if (!r.ok || !bl.type.startsWith('image')) throw 0;
-    map.addSource('radar', { type: 'image', url: await new Promise(ok => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(bl); }), coordinates: [[W, N], [E, N], [E, S], [W, S]] }); map.addLayer({ id: 'radar', type: 'raster', source: 'radar', paint: { 'raster-opacity': .55 } }, 'route-c');
-    go('list', 'low'); follow = false; map.easeTo({ center: [13.4, 52.52], zoom: 10.3 }); $('#radar').textContent = `Regenradar ${new Date().toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' })} · DWD · ausblenden`;
+    map.addSource('radar', { type: 'image', url: await new Promise(ok => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(bl); }), coordinates: [[W, N], [E, N], [E, S], [W, S]] }); map.addLayer({ id: 'radar', type: 'raster', source: 'radar', paint: { 'raster-opacity': .55 } }, 'route-g');
+    go('list', 'low'); follow = false; map.easeTo({ center: [13.4, 52.52], zoom: 10.6, pitch: 0 }); $('#radar').textContent = `Regenradar ${new Date().toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' })} · DWD · ausblenden`;
     radarT = setTimeout(() => { toggleRadar(false); toast('Das Regenradar ist nicht mehr aktuell und wurde ausgeblendet.'); }, 15 * 6e4);
   } catch { $('#radar').hidden = true; toast('Das Regenradar lädt gerade nicht. Versuch es später nochmals.'); }
 }
@@ -390,12 +373,14 @@ async function viewAreas() {
 }
 
 // ---------- Bedienung ----------
+let lastMode = '';
 function chips() {
   const count = {}; data.pois.forEach(p => p.cu?.forEach(c => count[c] = (count[c] || 0) + 1));
   const cs = Object.keys(count).filter(c => count[c] > 1 || O.CUISINES[c]).sort((a, b) => O.cuisineName(a).localeCompare(O.cuisineName(b), 'de'));
   const chip = (k, v, n, on) => `<button class="chip" data-f="${k}" data-v="${v}" aria-pressed="${on}">${n}</button>`;
-  const left = $('#chips').scrollLeft;
-  $('#chips').innerHTML = `<button class="chip" data-act="favs">★ Favoriten</button>` + chip('open', '', 'Jetzt offen', flt.open) + `<select class="chip ${flt.max ? 'on' : ''}" id="max" aria-label="Budget pro Person">${[[0, 'Budget'], ...(flt.mode ? [[-1, 'Gratis'], [15, 'Bis 15 €'], [25, 'Bis 25 €'], [40, 'Bis 40 €']] : [[10, 'Bis 10 €'], [15, 'Bis 15 €'], [20, 'Bis 20 €'], [30, 'Bis 30 €'], [50, 'Bis 50 €']])].map(([v, t]) => `<option value="${v}" ${v === flt.max ? 'selected' : ''}>${t}</option>`).join('')}</select>` + (flt.mode ? (flt.mode === 'machen' ? chip('tip', '', 'Tipps', flt.tip) : '') + Object.entries(O.GROUPS[flt.mode]).map(([v, [n]]) => chip('kind', v, n, flt.kind === v)).join('') : chip('ayce', '', 'All you can eat', flt.ayce) + `<select class="chip ${flt.cu ? 'on' : ''}" id="cu" aria-label="Küche"><option value="">Küche</option>${cs.map(c => `<option value="${esc(c)}" ${c === flt.cu ? 'selected' : ''}>${esc(O.cuisineName(c))} (${count[c]})</option>`).join('')}</select>` + [['restaurant', 'Restaurants'], ['fast_food', 'Imbiss'], ['cafe', 'Cafés'], ['bar', 'Bars']].map(([v, n]) => chip('kind', v, n, flt.kind === v)).join('') + chip('veg', '', 'Vegetarisch', flt.veg) + chip('vgn', '', 'Vegan', flt.vgn) + chip('out', '', 'Terrasse', flt.out));
+  const left = flt.mode === lastMode ? $('#chips').scrollLeft : 0; lastMode = flt.mode;
+  $('#cats').innerHTML = [['', 'essen', 'Essen'], ['machen', 'machen', 'Machen'], ['kaufen', 'kaufen', 'Einkaufen']].map(([m, i, t]) => `<button class="chip" data-area="${m}" aria-pressed="${flt.mode === m}">${K.icon(i)}${t}</button>`).join('') + `<button class="chip" data-act="favs">${K.icon('stern')}Favoriten</button>`;
+  $('#chips').innerHTML = chip('open', '', 'Jetzt offen', flt.open) + `<select class="chip ${flt.max ? 'on' : ''}" id="max" aria-label="Budget pro Person">${[[0, 'Budget'], ...(flt.mode ? [[-1, 'Gratis'], [15, 'Bis 15 €'], [25, 'Bis 25 €'], [40, 'Bis 40 €']] : [[10, 'Bis 10 €'], [15, 'Bis 15 €'], [20, 'Bis 20 €'], [30, 'Bis 30 €'], [50, 'Bis 50 €']])].map(([v, t]) => `<option value="${v}" ${v === flt.max ? 'selected' : ''}>${t}</option>`).join('')}</select>` + (flt.mode ? (flt.mode === 'machen' ? chip('tip', '', 'Tipps', flt.tip) : '') + Object.entries(O.GROUPS[flt.mode]).map(([v, [n]]) => chip('kind', v, n, flt.kind === v)).join('') : chip('ayce', '', 'All you can eat', flt.ayce) + `<select class="chip ${flt.cu ? 'on' : ''}" id="cu" aria-label="Küche"><option value="">Küche</option>${cs.map(c => `<option value="${esc(c)}" ${c === flt.cu ? 'selected' : ''}>${esc(O.cuisineName(c))} (${count[c]})</option>`).join('')}</select>` + [['restaurant', 'Restaurants'], ['fast_food', 'Imbiss'], ['cafe', 'Cafés'], ['bar', 'Bars']].map(([v, n]) => chip('kind', v, n, flt.kind === v)).join('') + chip('veg', '', 'Vegetarisch', flt.veg) + chip('vgn', '', 'Vegan', flt.vgn) + chip('out', '', 'Terrasse', flt.out));
   if (flt.mode === 'kaufen') $('#max').remove();
   $('#chips').scrollLeft = left;
   if ($('#max')) $('#max').onchange = e => { flt.max = +e.target.value; chips(); go('list'); };
@@ -406,7 +391,7 @@ $('#chips').onclick = e => {
   if (k === 'kind') flt.kind = flt.kind === b.dataset.v ? '' : b.dataset.v; else flt[k] = !flt[k];
   chips(); go('list');
 };
-let qt; $('#q').oninput = () => { clearTimeout(qt); qt = setTimeout(() => go('list', $('#q').value ? 'high' : 'mid'), 180); };
+let qt; $('#q').oninput = () => { clearTimeout(qt); qt = setTimeout(() => { if ($('#q').value.length > 1 && (flt.kind || flt.mode || flt.tip || flt.ayce || flt.max)) setMode(''); go('list', $('#q').value ? 'high' : 'mid'); }, 180); };
 $('#q').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
 const findPoi = id => data.pois.find(p => p.id === id) || user.places[id]?.p || D.entries().find(e => e.p?.id === id)?.p;
 function openPlace(p, v) { cur = p; nav = null; drawRoute([]); go(v, 'mid'); follow = false; map.easeTo({ center: [p.x, p.y], zoom: Math.max(map.getZoom(), 16), offset: [0, -innerHeight * .15] }); }
@@ -450,7 +435,10 @@ map.on('click', e => {
   const r = 14, box = [[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]];
   const hit = layer => map.queryRenderedFeatures(box, { layers: [layer] }).map(f => ({ f, d: map.project(f.geometry.coordinates).dist(e.point) })).sort((a, b) => a.d - b.d)[0]?.f.properties.id;
   if (view === 'park') { const id = hit('parks'); if (id) return openPlace(data.parks.find(p => p.id === id), 'parkOne'); }
-  const id = hit('pois'); if (id) openPlace(findPoi(id), 'poi');
+  const seen = map.queryRenderedFeatures([[e.point.x - 4, e.point.y - 4], [e.point.x + 4, e.point.y + 4]], { layers: ['pins', 'stops', 'land'] })[0];
+  if (seen?.layer.id === 'stops') { L.openStop(seen.properties.n); return go('live', 'mid'); }
+  if (seen?.layer.id === 'land') { const n = O.norm(seen.properties.n), p = data.pois.filter(p => p.g === 'machen' && O.norm(p.n).includes(n))[0]; return p ? openPlace(p, 'poi') : (cur = { id: 'land_' + n, n: seen.properties.n, k: 'attraction', g: 'machen', x: seen.geometry.coordinates[0], y: seen.geometry.coordinates[1] }, go('poi', 'mid')); }
+  const id = (seen?.layer.id === 'pins' && seen.properties.id) || hit('pois'); if (id) openPlace(findPoi(id), 'poi'); else if (view === 'list' && size !== 'low') sheet('low');
 });
 const net = () => { $('#net').textContent = navigator.onLine ? '' : 'Offline'; $('#net').className = navigator.onLine ? '' : 'off'; };
 addEventListener('online', net); addEventListener('offline', net); net();
@@ -459,6 +447,31 @@ addEventListener('online', net); addEventListener('offline', net); net();
 if ('serviceWorker' in navigator) { const old = !!navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange', () => old && toast('Neue Version geladen. Schliess die App und öffne sie wieder.')); }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => toast('Offline-Modus nicht möglich. Öffne die Seite über https.'));
 sheet('mid'); chips();
+// ---------- Aussehen und Ebenen ----------
+for (const b of document.querySelectorAll('[data-ic]')) b.insertAdjacentHTML('afterbegin', K.icon(b.dataset.ic));
+function applyLook(move) {
+  const n = night(); document.body.classList.toggle('dark', n); document.querySelector('meta[name=theme-color]').content = n ? '#10142a' : '#ffffff';
+  if (!noMap) {
+    for (const [l, k, v] of K.paints(K.PAL[n ? 'nacht' : 'tag'])) map.setPaintProperty(l, k, v); map.setLayoutProperty('land', 'icon-image', ['concat', 'w-', ['get', 'i'], n ? '-nacht' : '-tag']);
+    const vis = (l, on) => map.setLayoutProperty(l, 'visibility', on ? 'visible' : 'none'); vis('haus3', look.d3); vis('haus', !look.d3); for (const l of ['bahn', 'bahn-c', 'stops']) vis(l, look.bahn);
+    if (look.d3) { map.touchZoomRotate.enableRotation(); map.touchPitch.enable(); } else { map.touchZoomRotate.disableRotation(); map.touchPitch.disable(); }
+    if (move) map.easeTo({ pitch: look.d3 ? 58 : 0, bearing: look.d3 ? -18 : 0, zoom: look.d3 ? Math.max(15.4, map.getZoom()) : map.getZoom(), duration: 900 });
+  }
+  $('#menu').innerHTML = `<h2>Karte</h2><div class="seg" role="group" aria-label="Farben">${[['auto', 'Automatisch'], ['tag', 'Tag'], ['nacht', 'Nacht']].map(([v, t]) => `<button data-look="${v}" aria-pressed="${look.theme === v}">${t}</button>`).join('')}</div>${[['d3', 'Gebäude in 3D'], ['bahn', 'U- und S-Bahn-Linien'], ['radar', 'Regenradar']].map(([k, t]) => `<button class="sw" data-sw="${k}" role="switch" aria-checked="${k === 'radar' ? !$('#radar').hidden : look[k]}">${t}<i></i></button>`).join('')}`;
+}
+$('#layers').onclick = () => { const m = $('#menu'); m.hidden = !m.hidden; if (!m.hidden) applyLook(); };
+$('#menu').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return; if (b.dataset.look) look.theme = b.dataset.look; const k = b.dataset.sw;
+  if (k === 'radar') { $('#menu').hidden = true; return toggleRadar($('#radar').hidden); } if (k) look[k] = !look[k]; put('user', 'look', look); applyLook(k === 'd3'); if (k === 'd3' && look.d3) toast('Mit zwei Fingern drehst und kippst du die Karte.');
+};
+map.on('movestart', () => { $('#menu').hidden = true; }); sys.addEventListener('change', () => applyLook());
+// Würfel: zufälliger Ort, passend zu Bereich, Budget und Filtern
+$('#dice').onclick = () => {
+  const h = here(), l = filtered().l.filter(p => O.meters(h, [p.x, p.y]) < 2500), open = l.filter(p => status(p)?.open), pool = open.length ? open : l; if (!pool.length) return toast('Hier in der Nähe passt nichts. Nimm einen Filter weg.');
+  openPlace(pool[Math.floor(Math.random() * pool.length)], 'poi'); toast(open.length ? 'Wie wäre es damit? Hat gerade offen.' : 'Wie wäre es damit? Schau zuerst, wann es öffnet.');
+};
+try { look = { ...look, ...(await get('user', 'look')) }; } catch { /* Standard bleibt */ }
+await loaded; applyLook(look.d3);
 try { user = { places: {}, car: null, ...(await get('user', 'main')) }; } catch { toast('Der Browser erlaubt kein Speichern. Im Privatmodus geht die App nicht offline.'); }
 D.setup({
   toast, pois: () => data.pois, pos: () => pos && pos.p, openPoi: p => openPlace(p, 'poi'),
@@ -470,7 +483,7 @@ D.setup({
   restore: async (f, pw) => { try { const n = await B.load(f, pw); user = { places: {}, car: null, ...(await get('user', 'main')) }; D.reset(); C.reset(); await D.load(); shownKey = '\0'; render(); toast(n ? `Sicherung geladen: ${n} Einträge übernommen.` : 'Alles aus der Sicherung ist schon da.'); } catch (e) { toast({ passwort: 'Diese Sicherung ist geschützt. Gib zuerst das Passwort ein.', falsch: 'Das Passwort stimmt nicht.' }[e.message] || 'Diese Datei ist keine gültige Sicherung.'); } },
 });
 async function toJpeg(b) { const i = await createImageBitmap(b), c = Object.assign(document.createElement('canvas'), { width: i.width, height: i.height }); c.getContext('2d').drawImage(i, 0, 0); return C.blobOf(c, 'image/jpeg', .9); }
-await D.load().catch(() => {}); await loadPacks(); render();
+await D.load().catch(() => {}); await loadPacks(); if (Object.keys(packs).length) sheet('low'); render();
 if (noMap) toast('Dieser Browser kann die Karte nicht zeichnen. Suche und Wegbeschreibung gehen trotzdem. Am besten Chrome aktualisieren.');
 import('./opening_hours.js').then(m => { OH = m.default; if (['list', 'poi', 'favs'].includes(view) && document.activeElement?.id !== 'note') render(); });
 syncAt = await get('user', 'sync') || 0;

@@ -170,8 +170,8 @@ function toPoi(e, t, pt, [g, k]) {
 }
 
 export function toPack(elements, area, date) {
-  const pack = { v: 1, id: area.id, date, roads: [], rails: [], areas: [], pois: [], parks: [], turns: [] };
-  const seen = new Set();
+  const pack = { v: 1, id: area.id, date, roads: [], rails: [], areas: [], pois: [], parks: [], turns: [], lines: [], stops: [] };
+  const seen = new Set(), routes = new Map();
   for (const e of elements) {
     const key = e.type[0] + e.id;
     if (seen.has(key)) continue;
@@ -197,12 +197,17 @@ export function toPack(elements, area, date) {
         pack.roads.push([e.id, ROADS[t.highway], t.name || '', flags(t), e.nodes, g, carFlags(t), maxSpeed(t), ['roundabout', 'circular'].includes(t.junction) ? 1 : 0, '']);
       else if (t.railway && t.tunnel !== 'yes') pack.rails.push([e.id, g]);
     }
+    if (e.type === 'relation' && t.type === 'route' && /^(subway|light_rail)$/.test(t.route) && t.ref) { const o = routes.get(t.ref); if (!o || e.id < o.id) routes.set(t.ref, e); }
+    if (e.type === 'node' && t.name) {
+      const st = /^(station|halt)$/.test(t.railway || '') ? (t.station === 'subway' || t.subway === 'yes' ? 'U' : t.station === 'light_rail' || t.light_rail === 'yes' ? 'S' : '') : t.railway === 'tram_stop' ? 'T' : t.highway === 'bus_stop' ? 'B' : '';
+      if (st) pack.stops.push([key, st, t.name, r6(e.lon), r6(e.lat)]);
+    }
     if (e.type === 'relation' && t.type === 'restriction' && t.restriction && !/motorcar|motor_vehicle/.test(t.except || '')) {
       const m = r => (e.members || []).filter(x => x.role === r), via = m('via'), k = /^(no|only)_/.exec(t.restriction)?.[1];
       if (k && via.length === 1 && via[0].type === 'node') for (const a of m('from')) for (const b of m('to')) pack.turns.push([`${key}_${a.ref}_${b.ref}`, k === 'only' ? 1 : 0, a.ref, via[0].ref, b.ref]);
     }
     const kind = areaKind(t);
-    if (kind && e.type === 'way' && g.length > 3 && same(g[0], g[g.length - 1])) pack.areas.push([key, kind, t.name || '', [g]]);
+    if (kind && e.type === 'way' && g.length > 3 && same(g[0], g[g.length - 1])) pack.areas.push([key, kind, t.name || '', [g], ...(kind === 'haus' ? [Math.min(370, Math.max(3, Math.round(parseFloat(t.height) || parseFloat(t['building:levels']) * 3.2 || 12)))] : [])]);
     if (kind && kind !== 'haus' && e.type === 'relation') {
       const m = role => joinRings((e.members || []).filter(x => x.type === 'way' && (x.role || 'outer') === role).map(x => line(x.geometry || [])));
       const inner = m('inner');
@@ -210,6 +215,9 @@ export function toPack(elements, area, date) {
     }
     seen.add(key);
   }
+  for (const [ref, e] of routes) for (const m of e.members || []) if (m.type === 'way' && !/platform|stop/.test(m.role || '')) { const g = line(m.geometry || []); if (g.length > 1) pack.lines.push([`${m.ref}_${ref}`, ref, /^#[0-9a-f]{6}$/i.test(e.tags.colour || '') ? e.tags.colour : e.tags.route === 'subway' ? '#0b4ea2' : '#00843d', g]); }
+  // Haltestellen gleichen Namens zusammenfassen
+  const st = new Map(); for (const s of pack.stops) { const k = s[1] + s[2], o = st.get(k); if (!o || !o.some(x => meters([x[3], x[4]], [s[3], s[4]]) < 350)) st.set(k, [...(o || []), s]); } pack.stops = [...st.values()].flat();
   nameSidewalks(pack.roads);
   return pack;
 }
@@ -239,7 +247,7 @@ function nameSidewalks(roads) {
 
 // Mehrere Stadtteile zusammenlegen, doppelte Objekte an den Rändern entfernen
 export function mergePacks(packs) {
-  const out = { roads: [], rails: [], areas: [], pois: [], parks: [], turns: [] };
+  const out = { roads: [], rails: [], areas: [], pois: [], parks: [], turns: [], lines: [], stops: [] };
   for (const k of Object.keys(out)) {
     const seen = new Set();
     for (const p of packs) for (const x of p[k] || []) {
