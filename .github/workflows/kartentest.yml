@@ -12,11 +12,31 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: |
+      - id: tag
+        run: echo "d=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: osm-roh
+          key: berlin-${{ steps.tag.outputs.d }}
+          restore-keys: berlin-
+      - name: Berlin-Daten holen und verkleinern
+        run: |
           set -e
-          sudo apt-get update -q; sudo apt-get install -yq osmium-tool
-          curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors -o /tmp/b.osm.pbf https://download.geofabrik.de/europe/germany/berlin-latest.osm.pbf
-          osmium extract -s smart -b 13.26,52.46,13.49,52.58 -o /tmp/teil.osm /tmp/b.osm.pbf
-          node tools/build-data.mjs /tmp/teil.osm
+          sudo apt-get update -q
+          sudo apt-get install -yq osmium-tool
+          mkdir -p osm-roh
+          if [ "$(cat osm-roh/tag 2>/dev/null)" != "${{ steps.tag.outputs.d }}" ]; then
+            if curl -fsSL --connect-timeout 20 --retry 5 --retry-delay 15 --retry-all-errors -o osm-roh/neu.pbf https://download.geofabrik.de/europe/germany/berlin-latest.osm.pbf; then
+              mv osm-roh/neu.pbf osm-roh/berlin.osm.pbf
+              echo "${{ steps.tag.outputs.d }}" > osm-roh/tag
+            else
+              echo "Kartenserver nicht erreichbar, nehme die letzten Daten"
+              test -f osm-roh/berlin.osm.pbf
+            fi
+          fi
+          DATUM=$(osmium fileinfo -g header.option.osmosis_replication_timestamp osm-roh/berlin.osm.pbf)
+          osmium extract -s smart -b 13.26,52.46,13.49,52.58 -o /tmp/teil.osm osm-roh/berlin.osm.pbf
+          node tools/build-data.mjs /tmp/teil.osm "${DATUM:-$(date -u +%FT%TZ)}"
+      - run: |
           cd tools; npm i --no-save playwright >/dev/null; npx playwright install --with-deps chromium >/dev/null 2>&1
           node kartentest.mjs "$GITHUB_WORKSPACE"
