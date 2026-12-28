@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Berlin offline essen</title>
+<meta name="description" content="Offline-Karte für Berlin mit Restaurants, Routen und Parkplätzen">
+<meta name="theme-color" content="#1c3a34">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="map" aria-label="Karte von Berlin"></div>
+<header id="top">
+  <div class="searchbar">
+    <input id="q" type="search" placeholder="Lokal, Gericht oder Strasse" autocomplete="off" aria-label="Suche" enterkeyhint="search">
+    <span id="net" role="status"></span>
+  </div>
+  <div id="chips" role="group" aria-label="Filter"></div>
+</header>
+<button id="gps" class="round" aria-label="Mein Standort"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+<section id="sheet" aria-live="polite"><button id="grip" aria-label="Fenster grösser oder kleiner"></button><div id="body"></div></section>
+<nav id="nav">
+  <button data-go="list">Lokale</button>
+  <button data-go="favs">Favoriten</button>
+  <button data-go="park">Parken</button>
+  <button data-go="areas">Offline</button>
+</nav>
+<div id="toast" role="alert"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

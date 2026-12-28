@@ -1,0 +1,375 @@
+import * as ml from './maplibre-gl.js';
+import * as O from './osm.js';
+
+ml.setWorkerUrl(new URL('./maplibre-gl-worker.js', import.meta.url).href);
+const $ = s => document.querySelector(s), body = $('#body');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const fmtM = m => m < 950 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`;
+const fmtB = b => b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} KB` : b < 1e9 ? `${(b / 1e6).toFixed(1).replace('.', ',')} MB` : `${(b / 1e9).toFixed(1).replace('.', ',')} GB`;
+const fmtD = d => new Date(d).toLocaleDateString('de-CH', { day: 'numeric', month: 'long', year: 'numeric' });
+let toastT; const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 5000); };
+
+// ---------- Speicher auf dem Gerät ----------
+const dbp = new Promise((ok, no) => {
+  const r = indexedDB.open('berlin-offline', 1);
+  r.onupgradeneeded = () => { r.result.createObjectStore('packs'); r.result.createObjectStore('user'); };
+  r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+});
+const tx = async (store, mode, fn) => { const db = await dbp; return new Promise((ok, no) => { const t = db.transaction(store, mode), q = fn(t.objectStore(store)); t.oncomplete = () => ok(q && q.result); t.onerror = t.onabort = () => no(t.error); }); };
+const get = (s, k) => tx(s, 'readonly', o => o.get(k)), put = (s, k, v) => tx(s, 'readwrite', o => o.put(v, k)), del = (s, k) => tx(s, 'readwrite', o => o.delete(k));
+
+// ---------- Zustand ----------
+let data = O.mergePacks([]), packs = {}, streets = [], graphs = {}, user = { places: {}, car: null }, remote = null;
+let pos = null, watch = null, follow = false, cur = null, busy = null, view = 'list', nav = null, pickStart = null;
+const flt = { kind: '', open: false, veg: false, vgn: false, cu: '' };
+const parkFlt = { free: false, maxMin: 10 };
+const graph = m => graphs[m] || (graphs[m] = O.buildGraph(data.roads, m));
+const oldest = () => Object.values(packs).map(p => p.date).sort()[0];
+const place = id => user.places[id] || {};
+const saveUser = () => put('user', 'main', user).catch(() => toast('Speichern hat nicht geklappt. Ist der Speicher voll?'));
+
+// ---------- Öffnungszeiten ----------
+let OH = null; const ohCache = new Map();
+const LOC = { lat: 52.52, lon: 13.4, address: { country_code: 'de', state: 'Berlin' } };
+function hours(p) {
+  if (!p.oh || !OH) return null;
+  if (!ohCache.has(p.oh)) { let o = null; try { o = new OH(p.oh, LOC, { locale: 'de' }); } catch { /* unlesbare Angabe */ } ohCache.set(p.oh, o); }
+  return ohCache.get(p.oh);
+}
+function status(p) {
+  const o = hours(p); if (!o) return null;
+  try {
+    const now = new Date();
+    if (o.getUnknown(now)) return { unklar: true };
+    const next = o.getNextChange(now), open = o.getState(now);
+    const when = next && (next.toDateString() === now.toDateString() ? '' : next.toLocaleDateString('de-CH', { weekday: 'short' }) + ' ') + next.toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' });
+    return { open, when };
+  } catch { return null; }
+}
+const statusHtml = p => { const s = status(p); return !s ? '<span class="mute">Öffnungszeiten unbekannt</span>' : s.unklar ? '<span class="mute">Öffnung heute unklar</span>' : s.open ? `<span class="offen">Offen${s.when ? ' bis ' + s.when : ''}</span>` : `<span class="zu">Geschlossen</span>${s.when ? ` <span class="mute">öffnet ${s.when}</span>` : ''}`; };
+
+// ---------- Karte ----------
+const fc = f => ({ type: 'FeatureCollection', features: f });
+const src = () => ({ type: 'geojson', data: fc([]), tolerance: .3 });
+const font = ['Roboto', 'sans-serif'];
+const width = (a, b, c) => ['interpolate', ['exponential', 1.6], ['zoom'], 12, a, 16, b, 19, c];
+const col = { restaurant: '#b5392b', fast_food: '#c9701a', cafe: '#7a5230', bar: '#6b3f8f', pub: '#6b3f8f', biergarten: '#6b3f8f', food_court: '#c9701a', ice_cream: '#c04a80' };
+const road = (id, classes, color, w, extra = {}) => ({ id, type: 'line', source: 'roads', filter: ['in', ['get', 'c'], ['literal', classes]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': color, 'line-width': w }, ...extra });
+const map = new ml.Map({
+  container: 'map', center: [13.3777, 52.5163], zoom: 14, minZoom: 10, maxZoom: 19.5, attributionControl: false, dragRotate: false, pitchWithRotate: false,
+  style: {
+    version: 8,
+    sources: Object.fromEntries(['areas', 'rails', 'roads', 'pois', 'parks', 'route', 'marks'].map(k => [k, src()])),
+    layers: [
+      { id: 'bg', type: 'background', paint: { 'background-color': '#efece3' } },
+      { id: 'gruen', type: 'fill', source: 'areas', filter: ['==', ['get', 'k'], 'gruen'], paint: { 'fill-color': '#cfe0bd' } },
+      { id: 'wasser', type: 'fill', source: 'areas', filter: ['==', ['get', 'k'], 'wasser'], paint: { 'fill-color': '#a9cbdc' } },
+      { id: 'haus', type: 'fill', source: 'areas', filter: ['==', ['get', 'k'], 'haus'], minzoom: 14, paint: { 'fill-color': '#ddd7ca', 'fill-outline-color': '#c9c2b2' } },
+      { id: 'rails', type: 'line', source: 'rails', paint: { 'line-color': '#a5a29a', 'line-width': 1.4, 'line-dasharray': [4, 2] } },
+      road('weg', ['weg', 'treppe'], '#b59f7c', width(.3, 1.2, 4), { minzoom: 14.5 }),
+      road('case', ['gross', 'mittel', 'klein', 'fuss'], '#c4bba8', width(1.4, 9.5, 34)),
+      road('klein', ['zufahrt', 'klein', 'fuss'], '#ffffff', ['interpolate', ['exponential', 1.6], ['zoom'], 12, .8, 16, ['match', ['get', 'c'], 'zufahrt', 3, 7.5], 19, ['match', ['get', 'c'], 'zufahrt', 12, 30]]),
+      road('mittel', ['mittel'], '#fff6cf', width(1.6, 9, 34)),
+      road('gross', ['gross'], '#f8d989', width(2.4, 11, 40)),
+      { id: 'route-c', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#fff', 'line-width': 10 } },
+      { id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#2064c8', 'line-width': 6 } },
+      { id: 'strname', type: 'symbol', source: 'roads', filter: ['!=', ['get', 'n'], ''], minzoom: 14, layout: { 'symbol-placement': 'line', 'text-field': ['get', 'n'], 'text-font': font, 'text-size': 12.5, 'symbol-sort-key': ['match', ['get', 'c'], 'gross', 0, 'mittel', 1, 2] }, paint: { 'text-color': '#4c4a42', 'text-halo-color': '#fffdf6', 'text-halo-width': 1.6 } },
+      { id: 'parks', type: 'circle', source: 'parks', layout: { visibility: 'none' }, paint: { 'circle-radius': 11, 'circle-color': ['match', ['get', 'k'], 'laden', '#1c7a5a', '#2064c8'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5 } },
+      { id: 'parks-t', type: 'symbol', source: 'parks', layout: { visibility: 'none', 'text-field': ['match', ['get', 'k'], 'laden', 'E', 'P'], 'text-font': font, 'text-size': 14, 'text-allow-overlap': true }, paint: { 'text-color': '#fff' } },
+      { id: 'pois', type: 'circle', source: 'pois', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, ['case', ['get', 'f'], 5, 1.8], 15, ['case', ['get', 'f'], 9, 5], 18, 10], 'circle-color': ['get', 'col'], 'circle-stroke-color': ['case', ['get', 'f'], '#f4c81e', '#fff'], 'circle-stroke-width': ['case', ['get', 'f'], 3, 1.2] } },
+      { id: 'pois-t', type: 'symbol', source: 'pois', minzoom: 16, layout: { 'text-field': ['get', 'n'], 'text-font': font, 'text-size': 13, 'text-anchor': 'top', 'text-offset': [0, .8], 'text-max-width': 9 }, paint: { 'text-color': '#3a1f1a', 'text-halo-color': '#fff', 'text-halo-width': 1.6 } },
+      { id: 'marks', type: 'circle', source: 'marks', paint: { 'circle-radius': ['match', ['get', 'k'], 'gps', 8, 12], 'circle-color': ['match', ['get', 'k'], 'gps', '#2064c8', 'auto', '#1a2320', '#f4c81e'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } },
+      { id: 'marks-t', type: 'symbol', source: 'marks', filter: ['==', ['get', 'k'], 'auto'], layout: { 'text-field': 'Mein Auto', 'text-font': font, 'text-size': 13, 'text-offset': [0, 1.5], 'text-allow-overlap': true }, paint: { 'text-color': '#1a2320', 'text-halo-color': '#fff', 'text-halo-width': 2 } },
+    ],
+  },
+});
+map.addControl(new ml.AttributionControl({ compact: true, customAttribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap-Mitwirkende</a>' }), 'bottom-left');
+map.touchZoomRotate.disableRotation();
+const loaded = new Promise(r => map.once('load', r));
+const set = (id, f) => map.getSource(id).setData(fc(f));
+const pt = (p, props) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: p }, properties: props });
+const ln = (g, props = {}) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: g }, properties: props });
+
+function drawBase() {
+  set('areas', data.areas.map(a => ({ type: 'Feature', geometry: { type: 'Polygon', coordinates: a[3] }, properties: { k: a[1] } })));
+  set('rails', data.rails.map(r => ln(r[1])));
+  set('roads', data.roads.map(r => ln(r[5], { c: r[1], n: r[2] })));
+  set('parks', data.parks.map(p => pt([p.x, p.y], { id: p.id, k: p.k })));
+}
+let shownKey = '';
+function drawPois(list) {
+  const key = list.map(p => p.id + (place(p.id).fav ? '*' : '')).join();
+  if (key === shownKey) return; shownKey = key;
+  set('pois', list.map(p => pt([p.x, p.y], { id: p.id, n: p.n, col: col[p.k] || '#b5392b', f: !!place(p.id).fav })));
+}
+function drawMarks() {
+  const m = [];
+  if (user.car) m.push(pt(user.car.p, { k: 'auto' }));
+  if (cur) m.push(pt([cur.x, cur.y], { k: 'ziel' }));
+  if (pos) m.push(pt(pos.p, { k: 'gps' }));
+  set('marks', m);
+}
+const drawRoute = gs => set('route', gs.map(g => ln(g)));
+
+// ---------- Fenster unten ----------
+let size = 'mid';
+function sheet(s) { size = s; document.body.classList.toggle('high', s === 'high'); const h = innerHeight - 58; document.documentElement.style.setProperty('--sheet', { low: '96px', mid: Math.round(h * .42) + 'px', high: Math.round(h - 130) + 'px' }[s]); }
+let gy = null;
+$('#grip').onpointerdown = e => { gy = e.clientY; e.target.setPointerCapture(e.pointerId); };
+$('#grip').onpointerup = e => {
+  const d = gy - e.clientY, o = ['low', 'mid', 'high'], i = o.indexOf(size); gy = null;
+  sheet(Math.abs(d) < 12 ? (size === 'mid' ? 'high' : 'mid') : o[Math.max(0, Math.min(2, i + Math.sign(d)))]);
+};
+$('#grip').onclick = e => { if (e.detail === 0) sheet(size === 'mid' ? 'high' : 'mid'); };
+addEventListener('resize', () => sheet(size));
+
+const here = () => pos ? pos.p : map.getCenter().toArray();
+const cuText = p => (p.cu || []).slice(0, 3).map(O.cuisineName).join(', ');
+
+function filtered() {
+  const q = $('#q').value.trim(), s = q.length > 1 ? O.search(q, data.pois, streets) : null;
+  let l = s ? s.pois : data.pois;
+  if (flt.kind) l = l.filter(p => flt.kind === 'bar' ? ['bar', 'pub', 'biergarten'].includes(p.k) : flt.kind === 'cafe' ? ['cafe', 'ice_cream'].includes(p.k) : flt.kind === 'fast_food' ? ['fast_food', 'food_court'].includes(p.k) : p.k === flt.kind);
+  if (flt.veg) l = l.filter(p => p.veg); if (flt.vgn) l = l.filter(p => p.vgn);
+  if (flt.cu) l = l.filter(p => p.cu && p.cu.includes(flt.cu));
+  if (flt.open) l = l.filter(p => status(p)?.open);
+  return { l, s };
+}
+const near = l => { const h = here(); return l.map(p => ({ p, d: O.meters(h, [p.x, p.y]) })).sort((a, b) => a.d - b.d); };
+const poiRow = ({ p, d }) => `<button class="row" data-poi="${esc(p.id)}"><span class="r">${fmtM(d)}</span><b>${place(p.id).fav ? '★ ' : ''}${esc(p.n)}</b><span class="mute">${esc([O.KINDS[p.k], cuText(p)].filter(Boolean).join(' · '))}</span><br>${statusHtml(p)}</button>`;
+
+function render() {
+  document.querySelectorAll('#nav button').forEach(b => b.setAttribute('aria-current', b.dataset.go === view));
+  ['parks', 'parks-t'].forEach(l => map.getLayer(l) && map.setLayoutProperty(l, 'visibility', view === 'park' ? 'visible' : 'none'));
+  const f = filtered(); drawPois(f.l); drawMarks();
+  const top = body.scrollTop;
+  ({ list: () => viewList(f), favs: viewFavs, park: viewPark, areas: viewAreas, poi: viewPoi, parkOne: viewParkOne, nav: viewNav, tour: viewTour })[view]();
+  body.scrollTop = top;
+}
+function go(v, s) { view = v; body.scrollTop = 0; if (s) sheet(s); render(); body.scrollTop = 0; }
+
+function viewList({ l, s }) {
+  if (!Object.keys(packs).length) { body.innerHTML = `<h1>Berlin auf dein Handy laden</h1><p>Lade einmal im WLAN die Stadtteile, die du brauchst. Danach funktionieren Karte, Suche und Routen ohne Internet.</p><div class="btns"><button class="btn main" data-go="areas">Stadtteile auswählen</button></div>`; return; }
+  const rows = (s && s.pois.length && !s.dish ? l.slice(0, 60).map(p => ({ p, d: O.meters(here(), [p.x, p.y]) })) : near(l).slice(0, 60)).map(poiRow).join('');
+  const st = s && s.streets.length ? '<h2>Strassen</h2>' + s.streets.map((x, i) => `<button class="row" data-street="${i}"><b>${esc(x.n)}</b></button>`).join('') : '';
+  body.innerHTML = `<h1>${l.length} ${l.length === 1 ? 'Lokal' : 'Lokale'}</h1>${s?.dish ? '<p class="mute">Treffer nach Küche. Ob ein Lokal das Gericht wirklich hat, siehst du auf der Speisekarte.</p>' : ''}${flt.open ? '<p class="mute">Lokale ohne bekannte Öffnungszeiten sind ausgeblendet.</p>' : ''}${st && !l.length ? st : ''}${rows || (st ? '' : '<p>Nichts gefunden. Nimm einen Filter weg oder such nach etwas anderem.</p>')}${l.length ? st : ''}${l.length > 60 ? '<p class="mute">Die 60 nächsten. Verschieb die Karte oder such genauer.</p>' : ''}`;
+}
+
+function viewPoi() {
+  const p = cur, u = place(p.id), web = x => /^https?:\/\//i.test(x) ? x : 'https://' + x;
+  const o = hours(p); let oh = p.oh;
+  if (o) try { oh = o.prettifyValue({ conf: { locale: 'de', rule_sep_string: '\n', print_semicolon: false } }); } catch { /* Rohtext bleibt */ }
+  const tags = [p.vgn ? 'vegan' : p.veg ? 'vegetarisch' : '', p.hal && 'halal', p.out && 'Plätze draussen', p.rs && 'rollstuhlgängig'].filter(Boolean).join(', ');
+  const dl = [['Zeiten', oh && esc(oh).replace(/\n/g, '<br>')], ['Adresse', esc(p.adr)], ['Telefon', p.tel && `<a href="tel:${esc(p.tel.split(';')[0].replace(/[^+\d]/g, ''))}">${esc(p.tel)}</a>`], ['Website', p.web && `<a href="${esc(web(p.web))}" target="_blank" rel="noopener">${esc(p.web.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>`], ['Speisekarte', p.menu && `<a href="${esc(web(p.menu))}" target="_blank" rel="noopener">online ansehen</a>`], ['Gut zu wissen', tags]].filter(x => x[1]);
+  body.innerHTML = `<button class="back" data-go="list">‹ Alle Lokale</button><h1>${esc(p.n)}</h1><p class="mute">${esc([O.KINDS[p.k], cuText(p), pos && fmtM(O.meters(pos.p, [p.x, p.y]))].filter(Boolean).join(' · '))}</p><p>${statusHtml(p)}</p>
+  <div class="btns"><button class="btn main" data-act="route">Route</button><button class="btn" data-act="fav" aria-pressed="${!!u.fav}">${u.fav ? '★ Gemerkt' : '☆ Merken'}</button><button class="btn" data-act="parken">Parkplätze</button></div>
+  <dl>${dl.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>
+  <h2><label for="note">Meine Notiz</label></h2><textarea id="note" placeholder="Was war gut? Was kostet es?">${esc(u.note)}</textarea>
+  <p class="mute">Stand der Daten: ${oldest() ? fmtD(oldest()) : 'unbekannt'}. Zeiten können veraltet sein, besonders an Feiertagen. Ruf im Zweifel an.</p><div id="near"></div>`;
+  $('#note').oninput = e => { user.places[p.id] = { ...place(p.id), note: e.target.value, p }; saveUser(); };
+}
+
+function viewFavs() {
+  const l = Object.values(user.places).filter(u => u.p && (u.fav || u.note));
+  body.innerHTML = `<h1>Favoriten</h1>${l.length ? `${l.filter(u => u.fav).length > 1 ? '<div class="btns"><button class="btn main" data-act="tour">Food-Tour daraus machen</button></div>' : ''}${near(l.map(u => u.p)).map(x => poiRow(x) + (place(x.p.id).note ? `<p>${esc(place(x.p.id).note)}</p>` : '')).join('')}` : '<p>Noch nichts gemerkt. Öffne ein Lokal und tippe auf „Merken“. Ab zwei Favoriten kann die App eine Food-Tour planen.</p>'}<p class="mute">Favoriten und Notizen liegen nur auf diesem Gerät. Wenn du die Browserdaten löschst, sind sie weg.</p>`;
+}
+
+const parkTitle = p => p.n || (p.k === 'laden' ? 'Ladestation' : { underground: 'Tiefgarage', 'multi-storey': 'Parkhaus', street_side: 'Parkplätze am Strassenrand', lane: 'Parkplätze am Strassenrand' }[p.art] || 'Parkplatz');
+const parkInfo = p => [p.k === 'parken' && (p.fee === 'nein' ? 'kostenlos' : p.fee ? 'kostenpflichtig' + (p.preis ? ': ' + p.preis : ', Preis unbekannt') : 'Gebühr unbekannt'), p.hoch && `Einfahrt ${p.hoch} m`, p.max && `max. ${p.max}`, p.kunden && 'nur für Kunden', p.cap && `${p.cap} Plätze`].filter(Boolean).join(' · ');
+const parkRow = (p, r) => `<button class="row" data-park="${esc(p.id)}"><span class="r">${r}</span><b>${esc(parkTitle(p))}</b><span class="mute">${esc(parkInfo(p))}</span></button>`;
+function viewPark() {
+  const l = near(data.parks.filter(p => !parkFlt.free || p.k === 'laden' || p.fee === 'nein')).slice(0, 50);
+  body.innerHTML = `<h1>Parken</h1><div class="btns">${user.car ? '<button class="btn main" data-act="toCar">Zu meinem Auto</button><button class="btn" data-act="carOff">Standort löschen</button>' : '<button class="btn main" data-act="carHere">Auto steht hier</button>'}</div>
+  <label class="opt"><input type="checkbox" id="pfree" ${parkFlt.free ? 'checked' : ''}> Nur sicher kostenlose Parkplätze</label>
+  <p class="mute">P = Parkplatz, E = Ladestation. Viele Gebühren und Einfahrtshöhen fehlen in OpenStreetMap. Es gilt immer das Schild vor Ort. Innerhalb des S-Bahn-Rings gilt die Umweltzone.</p>${l.map(({ p, d }) => parkRow(p, fmtM(d))).join('') || '<p>Keine Parkplätze gefunden.</p>'}`;
+  $('#pfree').onchange = e => { parkFlt.free = e.target.checked; render(); };
+}
+function viewParkOne() {
+  const p = cur;
+  body.innerHTML = `<button class="back" data-go="park">‹ Alle Parkplätze</button><h1>${esc(parkTitle(p))}</h1><p>${esc(parkInfo(p))}</p>${p.oh ? `<p>Zeiten: ${esc(p.oh)}</p>` : ''}${p.op ? `<p class="mute">Betreiber: ${esc(p.op)}</p>` : ''}<div class="btns"><button class="btn main" data-act="route">Route zu Fuss oder Velo</button></div><p class="mute">Es gilt das Schild vor Ort. Angaben von ${oldest() ? fmtD(oldest()) : 'unbekannt'}.</p>`;
+}
+function nearParking() {
+  const box = $('#near'); box.innerHTML = '<h2>Die besten Parkplätze</h2><p>Wird berechnet …</p>'; box.scrollIntoView();
+  setTimeout(() => {
+    const l = O.bestParking(graph('fuss'), cur, data.parks, parkFlt);
+    box.innerHTML = `<h2>Die besten Parkplätze</h2><label class="opt">Höchstens <select id="pmax">${[5, 10, 15, 20].map(m => `<option ${m === parkFlt.maxMin ? 'selected' : ''} value="${m}">${m} Minuten</option>`).join('')}</select> zu Fuss</label><label class="opt"><input type="checkbox" id="pf2" ${parkFlt.free ? 'checked' : ''}> Nur sicher kostenlos</label>${l.map(x => parkRow(x.p, `${x.min} Min. zu Fuss`)).join('') || '<p>Keine passenden Parkplätze gefunden.</p>'}`;
+    $('#pmax').onchange = e => { parkFlt.maxMin = +e.target.value; nearParking(); };
+    $('#pf2').onchange = e => { parkFlt.free = e.target.checked; nearParking(); };
+  }, 20);
+}
+
+// ---------- Routen ----------
+const ERR = { leer: 'Hier sind keine Wege gespeichert. Lade zuerst den Stadtteil.', start: 'Dein Start liegt ausserhalb der geladenen Stadtteile.', ziel: 'Das Ziel liegt ausserhalb der geladenen Stadtteile.', getrennt: 'Keine Verbindung gefunden. Lade den Stadtteil dazwischen.' };
+function startRoute(target, name) {
+  if (!pos) { locate(); }
+  nav = { to: target, name, mode: nav?.mode || 'fuss', from: pos ? pos.p : null, live: !!pos, r: null };
+  if (nav.from) calc(true); go('nav', 'mid');
+}
+function calc(fit) {
+  nav.r = O.route(graph(nav.mode), nav.from, nav.to); nav.step = 0; nav.left = nav.r.dist; nav.at = Date.now();
+  if (nav.r.error) { drawRoute([]); return; }
+  drawRoute([nav.r.coords]); if (fit) fitTo(nav.r.coords);
+}
+function fitTo(c) { const b = new ml.LngLatBounds(c[0], c[0]); c.forEach(p => b.extend(p)); map.fitBounds(b, { padding: { top: 130, bottom: innerHeight * .42 + 30, left: 40, right: 40 }, maxZoom: 17, duration: 500 }); }
+function progress() {
+  if (!nav || !nav.live || !nav.r || nav.r.error || !pos) return;
+  const c = nav.r.coords; let bi = 0, bd = 1e9, bt = 0;
+  const kx = Math.cos(pos.p[1] * Math.PI / 180) * 111195, ky = 111195;
+  for (let i = 0; i < c.length - 1; i++) {
+    const ax = (c[i][0] - pos.p[0]) * kx, ay = (c[i][1] - pos.p[1]) * ky, dx = (c[i + 1][0] - c[i][0]) * kx, dy = (c[i + 1][1] - c[i][1]) * ky, l = dx * dx + dy * dy;
+    const t = l ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l)) : 0, d = Math.hypot(ax + t * dx, ay + t * dy);
+    if (d < bd) { bd = d; bi = i; bt = t; }
+  }
+  if (bd > Math.max(50, pos.acc * 1.5) && Date.now() - nav.at > 10000) { nav.from = pos.p; calc(false); toast('Route neu berechnet.'); return; }
+  let left = O.meters(c[bi], c[bi + 1]) * (1 - bt); for (let i = bi + 1; i < c.length - 1; i++) left += O.meters(c[i], c[i + 1]);
+  nav.left = left; const done = nav.r.dist - left; let sum = 0, k = 0;
+  nav.r.steps.forEach((s, i) => { if (sum <= done + 5) k = i; sum += s.d; });
+  nav.step = left < 25 ? nav.r.steps.length - 1 : Math.min(k, nav.r.steps.length - 2);
+}
+function viewNav() {
+  const { r, mode } = nav;
+  const head = `<button class="back" data-act="navEnd">‹ Route beenden</button><h1>${esc(nav.name)}</h1><div class="btns"><button class="btn ${mode === 'fuss' ? 'main' : ''}" data-mode="fuss" aria-pressed="${mode === 'fuss'}">Zu Fuss</button><button class="btn ${mode === 'velo' ? 'main' : ''}" data-mode="velo" aria-pressed="${mode === 'velo'}">Velo</button><button class="btn" data-act="pick">Start wählen</button></div>`;
+  if (!r) { body.innerHTML = head + `<p>${pickStart ? 'Tippe auf der Karte auf deinen Startpunkt.' : 'Ich suche deinen Standort. Du kannst den Start auch auf der Karte antippen.'}</p>`; return; }
+  if (r.error) { body.innerHTML = head + `<p>${ERR[r.error]}</p>`; return; }
+  body.innerHTML = head + `${pickStart ? '<p>Tippe auf der Karte auf deinen Startpunkt.</p>' : ''}<p><b>${Math.max(1, Math.round(nav.left / O.SPEED[mode]))} Min.</b> · ${fmtM(nav.left)}</p><ol class="steps">${r.steps.map((s, i) => `<li class="${nav.live && i === nav.step ? 'now' : ''}"><span>${esc(s.t)}</span><span class="mute">${s.d ? fmtM(s.d) : ''}</span></li>`).join('')}</ol><p class="mute">Achte auf Baustellen und Absperrungen, die kennt die App nicht.</p>`;
+}
+let legs = [];
+function viewTour() {
+  const ok = legs.filter(l => l.r), sum = ok.reduce((a, l) => a + l.r.dist, 0);
+  body.innerHTML = `<button class="back" data-go="favs">‹ Favoriten</button><h1>Food-Tour</h1><p><b>${ok.length} Stopps</b> · ${fmtM(sum)} · ${ok.reduce((a, l) => a + l.r.min, 0)} Min. zu Fuss ${pos ? 'ab deinem Standort' : 'ab der Kartenmitte'}</p>${legs.map((l, i) => l.r ? `<button class="row" data-poi="${esc(l.p.id)}"><span class="r">${l.r.min} Min.</span><b>${i + 1}. ${esc(l.p.n)}</b>${statusHtml(l.p)}</button>` : `<p>${esc(l.p.n)}: ${ERR[l.error]}</p>`).join('')}`;
+}
+
+// ---------- Standort ----------
+function locate() {
+  if (!navigator.geolocation) return toast('Dieses Gerät gibt keinen Standort weiter.');
+  follow = true; if (pos) return map.easeTo({ center: pos.p, zoom: Math.max(map.getZoom(), 16) });
+  if (watch !== null) return;
+  watch = navigator.geolocation.watchPosition(g => {
+    const first = !pos; pos = { p: [g.coords.longitude, g.coords.latitude], acc: g.coords.accuracy };
+    $('#gps').classList.add('on'); drawMarks();
+    if (nav && !nav.r && !pickStart) { nav.from = pos.p; nav.live = true; calc(true); render(); } else if (nav?.live) { progress(); if (view === 'nav') render(); }
+    if (follow && (first || nav?.live)) map.easeTo({ center: pos.p, zoom: Math.max(map.getZoom(), first ? 15 : 16) });
+    if (first && view === 'list') render();
+  }, e => { navigator.geolocation.clearWatch(watch); watch = null; toast(e.code === 1 ? 'Standort ist gesperrt. Erlaub ihn in den Browser-Einstellungen für diese Seite.' : 'Standort nicht gefunden. Geh ans Fenster oder nach draussen und versuch es nochmals.'); }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 60000 });
+}
+
+// ---------- Stadtteile laden ----------
+const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+const wait = ms => new Promise(r => setTimeout(r, ms));
+async function overpass(q, say) {
+  for (let round = 0; round < 2; round++) for (const s of SERVERS) {
+    try {
+      const r = await fetch(s, { method: 'POST', body: new URLSearchParams({ data: q }), signal: AbortSignal.timeout(110000) });
+      if (!r.ok) throw new Error(r.status);
+      const j = await r.json(); if (j.remark && /error/i.test(j.remark)) throw new Error(j.remark);
+      return j;
+    } catch (e) { if (!navigator.onLine) throw new Error('offline'); say('Server ist ausgelastet, ich versuche den nächsten'); await wait(round ? 8000 : 1500); }
+  }
+  throw new Error('server');
+}
+async function loadRemote() {
+  try { const r = await fetch('data/index.json', { cache: 'no-store', signal: AbortSignal.timeout(10000) }); remote = r.ok ? await r.json() : null; } catch { remote = null; }
+}
+async function download(area) {
+  if (busy) return toast('Es lädt schon ein Stadtteil. Warte kurz.');
+  if (!navigator.onLine) return toast('Zum Laden brauchst du Internet.');
+  busy = { id: area.id, t: 'Verbindung wird aufgebaut', f: .05 }; render();
+  const say = (t, f = busy.f) => { busy.t = t; busy.f = f; if (view === 'areas') render(); };
+  try {
+    let pack, blob; await loadRemote();
+    if (remote?.[area.id]) {
+      say('Karte wird geladen', .3);
+      const r = await fetch(`data/${area.id}.json.gz?d=${encodeURIComponent(remote[area.id].date)}`); if (!r.ok) throw new Error('server');
+      blob = await r.blob(); pack = await O.gunzipJson(blob);
+    } else {
+      const qs = O.overpassQueries(area.bbox), els = []; let date;
+      for (const [i, [name, q]] of qs.entries()) { say(`${name} werden geladen (${i + 1} von ${qs.length})`, .1 + i * .28); const j = await overpass(q, say); els.push(...j.elements); date ??= j.osm3s?.timestamp_osm_base; }
+      say('Karte wird gespeichert', .95); pack = O.toPack(els, area, date || new Date().toISOString());
+    }
+    if (!pack.roads?.length) throw new Error('leer');
+    blob = await O.gzip(JSON.stringify(pack));
+    await put('packs', area.id, { date: pack.date, blob, n: pack.pois.length });
+    navigator.storage?.persist?.(); busy = null; await loadPacks(); render();
+    toast(`${area.name} ist jetzt offline verfügbar.`);
+  } catch (e) {
+    busy = null; render();
+    toast(e.name === 'QuotaExceededError' ? 'Nicht genug Speicher frei. Lösch einen Stadtteil oder mach Platz auf dem Handy.' : e.message === 'offline' ? 'Die Verbindung ist abgebrochen. Versuch es nochmals.' : 'Das Laden hat nicht geklappt, die Kartenserver sind ausgelastet. Versuch es in ein paar Minuten nochmals.');
+  }
+}
+async function loadPacks() {
+  packs = {}; const all = [];
+  for (const a of O.AREAS) { const r = await get('packs', a.id); if (!r) continue; try { all.push(await O.gunzipJson(r.blob)); packs[a.id] = { date: r.date, bytes: r.blob.size, n: r.n }; } catch { /* beschädigt: wird als nicht geladen gezeigt */ } }
+  data = O.mergePacks(all); streets = O.streetIndex(data.roads); graphs = {}; shownKey = '\0'; await loaded; drawBase(); chips();
+}
+let free = null;
+async function viewAreas() {
+  const draw = () => {
+    const total = Object.values(packs).reduce((a, p) => a + p.bytes, 0);
+    body.innerHTML = `<h1>Offline-Karten</h1><p class="mute">${total ? fmtB(total) + ' belegt' : 'Noch nichts geladen'}${free ? ' · ' + fmtB(free) + ' für die App verfügbar' : ''}</p>${O.AREAS.map(a => {
+      const p = packs[a.id], r = remote?.[a.id], neu = p && r && r.date > p.date;
+      return `<div class="area"><b>${a.name}</b><br><span class="mute">${p ? `${p.n} Lokale · ${fmtB(p.bytes)} · Stand ${fmtD(p.date)}` : r ? `${fmtB(r.bytes)} zum Laden` : 'Grösse steht nach dem Laden hier'}</span>${busy?.id === a.id ? `<div class="bar"><i style="width:${busy.f * 100}%"></i></div><p>${esc(busy.t)} …</p>` : `<div class="btns"><button class="btn ${p && !neu ? '' : 'main'}" data-load="${a.id}" ${busy ? 'disabled' : ''}>${p ? (neu ? 'Neue Daten laden' : 'Aktualisieren') : 'Laden'}</button>${p ? `<button class="btn red" data-del="${a.id}">Löschen</button>` : ''}</div>`}</div>`;
+    }).join('')}<p class="mute">Karten und Lokale: © OpenStreetMap-Mitwirkende, Lizenz ODbL.</p>`;
+  };
+  draw(); const e = await navigator.storage?.estimate?.(); if (e && view === 'areas') { const f = e.quota - e.usage; if (f !== free) { free = f; const t = body.scrollTop; draw(); body.scrollTop = t; } }
+}
+
+// ---------- Bedienung ----------
+function chips() {
+  const count = {}; data.pois.forEach(p => p.cu?.forEach(c => count[c] = (count[c] || 0) + 1));
+  const cs = Object.keys(count).filter(c => count[c] > 1 || O.CUISINES[c]).sort((a, b) => O.cuisineName(a).localeCompare(O.cuisineName(b), 'de'));
+  const chip = (k, v, n, on) => `<button class="chip" data-f="${k}" data-v="${v}" aria-pressed="${on}">${n}</button>`;
+  const left = $('#chips').scrollLeft;
+  $('#chips').innerHTML = chip('open', '', 'Jetzt offen', flt.open) + `<select class="chip ${flt.cu ? 'on' : ''}" id="cu" aria-label="Küche"><option value="">Küche</option>${cs.map(c => `<option value="${esc(c)}" ${c === flt.cu ? 'selected' : ''}>${esc(O.cuisineName(c))} (${count[c]})</option>`).join('')}</select>` + [['restaurant', 'Restaurants'], ['fast_food', 'Imbiss'], ['cafe', 'Cafés'], ['bar', 'Bars']].map(([v, n]) => chip('kind', v, n, flt.kind === v)).join('') + chip('veg', '', 'Vegetarisch', flt.veg) + chip('vgn', '', 'Vegan', flt.vgn);
+  $('#chips').scrollLeft = left;
+  $('#cu').onchange = e => { flt.cu = e.target.value; chips(); go('list'); };
+}
+$('#chips').onclick = e => {
+  const b = e.target.closest('[data-f]'); if (!b) return; const k = b.dataset.f;
+  if (k === 'kind') flt.kind = flt.kind === b.dataset.v ? '' : b.dataset.v; else flt[k] = !flt[k];
+  chips(); go('list');
+};
+let qt; $('#q').oninput = () => { clearTimeout(qt); qt = setTimeout(() => go('list', $('#q').value ? 'high' : 'mid'), 180); };
+$('#q').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
+const findPoi = id => data.pois.find(p => p.id === id) || user.places[id]?.p;
+function openPlace(p, v) { cur = p; nav = null; drawRoute([]); go(v, 'mid'); follow = false; map.easeTo({ center: [p.x, p.y], zoom: Math.max(map.getZoom(), 16), offset: [0, -innerHeight * .15] }); }
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
+  if (d.go) { if (d.go !== 'poi') cur = null; nav = null; pickStart = null; drawRoute([]); if (d.go === 'areas' && navigator.onLine) loadRemote().then(() => view === 'areas' && render()); return go(d.go, d.go === 'areas' ? 'high' : 'mid'); }
+  if (d.poi) return openPlace(findPoi(d.poi), 'poi');
+  if (d.park) return openPlace(data.parks.find(p => p.id === d.park), 'parkOne');
+  if (d.street) { const s = O.search($('#q').value, data.pois, streets).streets[d.street]; follow = false; sheet('low'); return map.easeTo({ center: s.p, zoom: 16.5 }); }
+  if (d.mode) { nav.mode = d.mode; if (nav.from) calc(true); return render(); }
+  if (d.load) return download(O.AREAS.find(a => a.id === d.load));
+  if (d.del) { if (confirm('Diesen Stadtteil vom Handy löschen? Favoriten und Notizen bleiben.')) del('packs', d.del).then(loadPacks).then(render); return; }
+  ({
+    route: () => startRoute([cur.x, cur.y], cur.n || parkTitle(cur)),
+    fav: () => { user.places[cur.id] = { ...place(cur.id), fav: !place(cur.id).fav, p: cur }; saveUser(); render(); },
+    parken: nearParking,
+    pick: () => { pickStart = true; sheet('low'); toast('Tippe auf der Karte auf deinen Startpunkt.'); render(); },
+    navEnd: () => { nav = null; pickStart = null; drawRoute([]); go(cur ? (cur.k === 'parken' || cur.k === 'laden' ? 'parkOne' : 'poi') : 'list', 'mid'); },
+    carHere: () => { const p = pos ? pos.p : map.getCenter().toArray(); user.car = { p, at: Date.now() }; saveUser(); render(); toast(pos ? 'Parkplatz an deinem Standort gespeichert.' : 'Parkplatz in der Kartenmitte gespeichert, weil dein Standort noch nicht bekannt ist.'); },
+    carOff: () => { user.car = null; saveUser(); render(); },
+    toCar: () => { cur = null; startRoute(user.car.p, 'Mein Auto'); },
+    tour: () => { legs = O.tour(graph('fuss'), here(), Object.values(user.places).filter(u => u.fav).map(u => u.p)); const ok = legs.filter(l => l.r).map(l => l.r.coords); go('tour', 'mid'); drawRoute(ok); if (ok.length) fitTo(ok.flat()); },
+  })[d.act]?.();
+});
+$('#gps').onclick = locate;
+map.on('dragstart', () => { follow = false; });
+map.on('moveend', () => { if (!pos && (view === 'list' || view === 'park')) render(); });
+map.on('click', e => {
+  if (pickStart) { pickStart = null; nav.from = e.lngLat.toArray(); nav.live = false; calc(true); return go('nav', 'mid'); }
+  const r = 14, box = [[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]];
+  const hit = layer => map.queryRenderedFeatures(box, { layers: [layer] }).map(f => ({ f, d: map.project(f.geometry.coordinates).dist(e.point) })).sort((a, b) => a.d - b.d)[0]?.f.properties.id;
+  if (view === 'park') { const id = hit('parks'); if (id) return openPlace(data.parks.find(p => p.id === id), 'parkOne'); }
+  const id = hit('pois'); if (id) openPlace(findPoi(id), 'poi');
+});
+const net = () => { $('#net').textContent = navigator.onLine ? '' : 'Offline'; $('#net').className = navigator.onLine ? '' : 'off'; };
+addEventListener('online', net); addEventListener('offline', net); net();
+
+// ---------- Start ----------
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => toast('Offline-Modus nicht möglich. Öffne die Seite über https.'));
+sheet('mid'); chips();
+try { user = { places: {}, car: null, ...(await get('user', 'main')) }; } catch { toast('Der Browser erlaubt kein Speichern. Im Privatmodus geht die App nicht offline.'); }
+await loadPacks(); render();
+import('./opening_hours.js').then(m => { OH = m.default; if (['list', 'poi', 'favs'].includes(view) && document.activeElement?.id !== 'note') render(); });
+if (navigator.onLine) loadRemote().then(() => { if (view === 'areas') render(); if (remote && Object.entries(packs).some(([k, p]) => remote[k]?.date > p.date)) toast('Neue Karten verfügbar. Lade sie unter „Offline“.'); });
