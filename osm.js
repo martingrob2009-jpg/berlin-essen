@@ -22,16 +22,6 @@ const ROADS = {
   footway: 'weg', path: 'weg', cycleway: 'weg', track: 'weg', bridleway: 'weg', steps: 'treppe',
 };
 
-// Drei Abfragen statt einer grossen: der Dienst antwortet eher und der Fortschritt ist sichtbar.
-export function overpassQueries(bbox) {
-  const b = `(${bbox.join(',')})`, head = '[out:json][timeout:90];(';
-  return [
-    ['Strassen und Wege', `${head}way[highway]${b};);out body geom;`],
-    ['Restaurants, Parkplätze und Parks', `${head}nwr[amenity~"^(${FOOD.join('|')})$"]${b};nwr[amenity~"^(parking|charging_station)$"]${b};way[natural=water]${b};relation[natural=water]${b};way[leisure~"^(${GREEN_LEISURE.join('|')})$"]${b};relation[leisure=park]${b};way[landuse~"^(${GREEN_LANDUSE.join('|')})$"]${b};way[natural=wood]${b};way[railway~"^(rail|light_rail)$"]${b};);out body geom;`],
-    ['Gebäude', `${head}way[building]${b};);out geom;`],
-  ];
-}
-
 const r6 = x => Math.round(x * 1e6) / 1e6;
 const line = g => g.filter(Boolean).map(p => [r6(p.lon), r6(p.lat)]);
 const same = (a, b) => a[0] === b[0] && a[1] === b[1];

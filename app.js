@@ -1,5 +1,7 @@
 import * as ml from './maplibre-gl.js';
 import * as O from './osm.js';
+import { get, put, del, clear } from './db.js';
+import * as C from './cards.js';
 
 ml.setWorkerUrl(new URL('./maplibre-gl-worker.js', import.meta.url).href);
 const $ = s => document.querySelector(s), body = $('#body');
@@ -8,15 +10,6 @@ const fmtM = m => m < 950 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFix
 const fmtB = b => b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} KB` : b < 1e9 ? `${(b / 1e6).toFixed(1).replace('.', ',')} MB` : `${(b / 1e9).toFixed(1).replace('.', ',')} GB`;
 const fmtD = d => new Date(d).toLocaleDateString('de-CH', { day: 'numeric', month: 'long', year: 'numeric' });
 let toastT; const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 5000); };
-
-// ---------- Speicher auf dem Gerät ----------
-const dbp = new Promise((ok, no) => {
-  const r = indexedDB.open('berlin-offline', 1);
-  r.onupgradeneeded = () => { r.result.createObjectStore('packs'); r.result.createObjectStore('user'); };
-  r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
-});
-const tx = async (store, mode, fn) => { const db = await dbp; return new Promise((ok, no) => { const t = db.transaction(store, mode), q = fn(t.objectStore(store)); t.oncomplete = () => ok(q && q.result); t.onerror = t.onabort = () => no(t.error); }); };
-const get = (s, k) => tx(s, 'readonly', o => o.get(k)), put = (s, k, v) => tx(s, 'readwrite', o => o.put(v, k)), del = (s, k) => tx(s, 'readwrite', o => o.delete(k));
 
 // ---------- Zustand ----------
 let data = O.mergePacks([]), packs = {}, streets = [], graphs = {}, user = { places: {}, car: null }, remote = null;
@@ -150,9 +143,10 @@ const poiRow = ({ p, d }) => `<button class="row" data-poi="${esc(p.id)}"><span 
 function render() {
   document.querySelectorAll('#nav button').forEach(b => b.setAttribute('aria-current', b.dataset.go === view));
   ['parks', 'parks-t'].forEach(l => map.getLayer(l) && map.setLayoutProperty(l, 'visibility', view === 'park' ? 'visible' : 'none'));
+  if (view !== 'cards') C.hide();
   const f = filtered(); drawPois(f.l); drawMarks();
   const top = body.scrollTop;
-  ({ list: () => viewList(f), favs: viewFavs, park: viewPark, areas: viewAreas, poi: viewPoi, parkOne: viewParkOne, nav: viewNav, tour: viewTour })[view]();
+  ({ list: () => viewList(f), favs: viewFavs, park: viewPark, areas: viewAreas, poi: viewPoi, parkOne: viewParkOne, nav: viewNav, tour: viewTour, cards: () => C.show(toast) })[view]();
   body.scrollTop = top;
 }
 function go(v, s) { view = v; body.scrollTop = 0; if (s) sheet(s); render(); body.scrollTop = 0; }
@@ -249,6 +243,7 @@ function viewTour() {
 }
 
 // ---------- Standort ----------
+function gpsOff() { if (watch !== null) navigator.geolocation.clearWatch(watch); watch = null; pos = null; follow = false; if (nav) nav.live = false; $('#gps').classList.remove('on'); drawMarks(); render(); toast('Standort ist aus.'); }
 function locate() {
   if (!navigator.geolocation) return toast('Dieses Gerät gibt keinen Standort weiter.');
   follow = true; if (pos) return map.easeTo({ center: pos.p, zoom: Math.max(map.getZoom(), 16) });
@@ -263,19 +258,6 @@ function locate() {
 }
 
 // ---------- Stadtteile laden ----------
-const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
-const wait = ms => new Promise(r => setTimeout(r, ms));
-async function overpass(q, say) {
-  for (let round = 0; round < 2; round++) for (const s of SERVERS) {
-    try {
-      const r = await fetch(s, { method: 'POST', body: new URLSearchParams({ data: q }), signal: AbortSignal.timeout(110000) });
-      if (!r.ok) throw new Error(r.status);
-      const j = await r.json(); if (j.remark && /error/i.test(j.remark)) throw new Error(j.remark);
-      return j;
-    } catch (e) { if (!navigator.onLine) throw new Error('offline'); say('Server ist ausgelastet, ich versuche den nächsten'); await wait(round ? 8000 : 1500); }
-  }
-  throw new Error('server');
-}
 async function loadRemote() {
   try { const r = await fetch('data/index.json', { cache: 'no-store', signal: AbortSignal.timeout(10000) }); remote = r.ok ? await r.json() : null; } catch { remote = null; }
 }
@@ -285,16 +267,10 @@ async function download(area) {
   busy = { id: area.id, t: 'Verbindung wird aufgebaut', f: .05 }; render();
   const say = (t, f = busy.f) => { busy.t = t; busy.f = f; if (view === 'areas') render(); };
   try {
-    let pack, blob; await loadRemote();
-    if (remote?.[area.id]) {
-      say('Karte wird geladen', .3);
-      const r = await fetch(`data/${area.id}.json.gz?d=${encodeURIComponent(remote[area.id].date)}`); if (!r.ok) throw new Error('server');
-      blob = await r.blob(); pack = await O.gunzipJson(blob);
-    } else {
-      const qs = O.overpassQueries(area.bbox), els = []; let date;
-      for (const [i, [name, q]] of qs.entries()) { say(`${name} werden geladen (${i + 1} von ${qs.length})`, .1 + i * .28); const j = await overpass(q, say); els.push(...j.elements); date ??= j.osm3s?.timestamp_osm_base; }
-      say('Karte wird gespeichert', .95); pack = O.toPack(els, area, date || new Date().toISOString());
-    }
+    await loadRemote(); if (!remote?.[area.id]) throw new Error('server');
+    say('Karte wird geladen', .3);
+    const r = await fetch(`data/${area.id}.json.gz?d=${encodeURIComponent(remote[area.id].date)}`); if (!r.ok) throw new Error('server');
+    let blob = await r.blob(); say('Karte wird gespeichert', .85); const pack = await O.gunzipJson(blob);
     if (!pack.roads?.length) throw new Error('leer');
     blob = await O.gzip(JSON.stringify(pack));
     await put('packs', area.id, { date: pack.date, blob, n: pack.pois.length });
@@ -302,7 +278,7 @@ async function download(area) {
     toast(`${area.name} ist jetzt offline verfügbar.`);
   } catch (e) {
     busy = null; render();
-    toast(e.name === 'QuotaExceededError' ? 'Nicht genug Speicher frei. Lösch einen Stadtteil oder mach Platz auf dem Handy.' : e.message === 'offline' ? 'Die Verbindung ist abgebrochen. Versuch es nochmals.' : 'Das Laden hat nicht geklappt, die Kartenserver sind ausgelastet. Versuch es in ein paar Minuten nochmals.');
+    toast(e.name === 'QuotaExceededError' ? 'Nicht genug Speicher frei. Lösch einen Stadtteil oder mach Platz auf dem Handy.' : e.message === 'offline' ? 'Die Verbindung ist abgebrochen. Versuch es nochmals.' : 'Das Laden hat nicht geklappt, der Server antwortet nicht. Versuch es in ein paar Minuten nochmals.');
   }
 }
 async function loadPacks() {
@@ -317,7 +293,7 @@ async function viewAreas() {
     body.innerHTML = `<h1>Offline-Karten</h1><p class="mute">${total ? fmtB(total) + ' belegt' : 'Noch nichts geladen'}${free ? ' · ' + fmtB(free) + ' für die App verfügbar' : ''}</p>${O.AREAS.map(a => {
       const p = packs[a.id], r = remote?.[a.id], neu = p && r && r.date > p.date;
       return `<div class="area"><b>${a.name}</b><br><span class="mute">${p ? `${p.n} Lokale · ${fmtB(p.bytes)} · Stand ${fmtD(p.date)}` : r ? `${fmtB(r.bytes)} zum Laden` : 'Grösse steht nach dem Laden hier'}</span>${busy?.id === a.id ? `<div class="bar"><i style="width:${busy.f * 100}%"></i></div><p>${esc(busy.t)} …</p>` : `<div class="btns"><button class="btn ${p && !neu ? '' : 'main'}" data-load="${a.id}" ${busy ? 'disabled' : ''}>${p ? (neu ? 'Neue Daten laden' : 'Aktualisieren') : 'Laden'}</button>${p ? `<button class="btn red" data-del="${a.id}">Löschen</button>` : ''}</div>`}</div>`;
-    }).join('')}<p class="mute">Karten und Lokale: © OpenStreetMap-Mitwirkende, Lizenz ODbL.</p>`;
+    }).join('')}<h2>Datenschutz</h2><p>Dein Standort bleibt auf diesem Handy. Die App sendet ihn nirgendwohin und kennt weder Konto noch Werbung noch Statistik. Favoriten, Notizen, Autostandort und Sammelkarten liegen nur im Speicher dieses Browsers.</p><p class="mute">Wer dein entsperrtes Handy in der Hand hat, kann sie sehen. Beim Laden der Karten sieht GitHub wie jede Website deine IP-Adresse.</p><div class="btns"><button class="btn red" data-act="wipe">Meine Daten löschen</button></div><p class="mute">Karten und Lokale: © OpenStreetMap-Mitwirkende, Lizenz ODbL.</p>`;
   };
   draw(); const e = await navigator.storage?.estimate?.(); if (e && view === 'areas') { const f = e.quota - e.usage; if (f !== free) { free = f; const t = body.scrollTop; draw(); body.scrollTop = t; } }
 }
@@ -354,6 +330,7 @@ document.addEventListener('click', e => {
     route: () => startRoute([cur.x, cur.y], cur.n || parkTitle(cur)),
     fav: () => { user.places[cur.id] = { ...place(cur.id), fav: !place(cur.id).fav, p: cur }; saveUser(); render(); },
     parken: nearParking,
+    wipe: async () => { if (!confirm('Favoriten, Notizen, Autostandort und alle Sammelkarten endgültig löschen? Die Karten von Berlin bleiben.')) return; await clear('user'); await clear('cards'); user = { places: {}, car: null }; C.reset(); shownKey = '\0'; render(); toast('Alles Persönliche ist gelöscht.'); },
     pick: () => { pickStart = true; sheet('low'); toast('Tippe auf der Karte auf deinen Startpunkt.'); render(); },
     navEnd: () => { nav = null; pickStart = null; drawRoute([]); go(cur ? (cur.k === 'parken' || cur.k === 'laden' ? 'parkOne' : 'poi') : 'list', 'mid'); },
     carHere: () => { const p = pos ? pos.p : map.getCenter().toArray(); user.car = { p, at: Date.now() }; saveUser(); render(); toast(pos ? 'Parkplatz an deinem Standort gespeichert.' : 'Parkplatz in der Kartenmitte gespeichert, weil dein Standort noch nicht bekannt ist.'); },
@@ -362,7 +339,7 @@ document.addEventListener('click', e => {
     tour: () => { legs = O.tour(graph('fuss'), here(), Object.values(user.places).filter(u => u.fav).map(u => u.p)); const ok = legs.filter(l => l.r).map(l => l.r.coords); go('tour', 'mid'); drawRoute(ok); if (ok.length) fitTo(ok.flat()); },
   })[d.act]?.();
 });
-$('#gps').onclick = locate;
+$('#gps').onclick = () => pos && follow ? gpsOff() : locate();
 map.on('dragstart', () => { follow = false; });
 map.on('moveend', () => { if (!pos && (view === 'list' || view === 'park')) render(); });
 map.on('click', e => {
@@ -376,6 +353,7 @@ const net = () => { $('#net').textContent = navigator.onLine ? '' : 'Offline'; $
 addEventListener('online', net); addEventListener('offline', net); net();
 
 // ---------- Start ----------
+if ('serviceWorker' in navigator) { const old = !!navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange', () => old && toast('Neue Version geladen. Schliess die App und öffne sie wieder.')); }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => toast('Offline-Modus nicht möglich. Öffne die Seite über https.'));
 sheet('mid'); chips();
 try { user = { places: {}, car: null, ...(await get('user', 'main')) }; } catch { toast('Der Browser erlaubt kein Speichern. Im Privatmodus geht die App nicht offline.'); }

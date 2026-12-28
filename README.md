@@ -10,13 +10,21 @@ Web-App fürs Handy: Karte, Lokale, Routen zu Fuss und mit dem Velo, Parkplätze
 4. Prüfen, ob `.github/workflows/deploy.yml` dabei ist. Der Ordner beginnt mit einem Punkt und ist am Mac und unter Linux versteckt. Fehlt er: Add file > Create new file, als Namen `.github/workflows/deploy.yml` eintippen und den Inhalt der Datei einfügen.
 5. Unter **Actions** warten, bis der Lauf grün ist. Die Adresse steht dann im Lauf und unter Settings > Pages.
 
-Der Lauf holt die Berlin-Daten bei Geofabrik und wiederholt das jeden Montag. Klappt der Datenschritt nicht, lädt die App die Stadtteile direkt bei öffentlichen OpenStreetMap-Servern (Overpass). Die sind manchmal überlastet.
+Der Lauf holt die Berlin-Daten bei Geofabrik und wiederholt das jeden Montag. Klappt der Datenschritt nicht, bleibt die bisherige Fassung online.
 
 ## Aufs Handy
 
 1. Adresse in Chrome öffnen, Menü > „Zum Startbildschirm hinzufügen“.
 2. In der App unter **Offline** die Stadtteile im WLAN laden.
 3. Flugmodus einschalten, App ganz schliessen, neu öffnen. Karte, Suche und Route müssen gehen.
+
+## Datenschutz
+
+Der Standort wird nur auf dem Handy benutzt und nie gesendet. Eine Sicherheitsregel in `index.html` (Content-Security-Policy) lässt nur Verbindungen zur eigenen Adresse und zu Open Food Facts zu. Dorthin geht nur die Nummer eines Strichcodes, wenn man einen fotografiert. Aus Fotos werden Kameradaten wie GPS entfernt.
+
+## Dosen-Sammlung
+
+Foto machen, Umriss anpassen, Angaben prüfen, speichern. Karten lassen sich als PNG teilen. Es geht ums Sammeln von Verpackungsdesigns.
 
 ## Was die App nicht weiss
 

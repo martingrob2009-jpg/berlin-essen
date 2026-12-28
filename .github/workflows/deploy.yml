@@ -23,7 +23,6 @@ jobs:
         with:
           node-version: 22
       - name: Berlin-Daten holen und verkleinern
-        continue-on-error: true
         run: |
           set -e
           sudo apt-get update -q
