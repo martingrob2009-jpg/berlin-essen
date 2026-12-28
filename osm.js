@@ -89,6 +89,27 @@ function flags(t) {
   return f;
 }
 
+// Auto: Bits 1 = in Zeichenrichtung, 2 = dagegen, 4 = nur Anlieger, 8 = Zufahrt oder Parkplatzweg
+function carFlags(t) {
+  const h = t.highway; if (!['gross', 'mittel', 'klein', 'zufahrt'].includes(ROADS[h])) return 0;
+  const a = t.motorcar || t.motor_vehicle || t.vehicle || t.access || 'yes';
+  if (!['yes', 'permissive', 'designated', 'official', 'destination', 'customers', 'unknown', 'public'].includes(a)) return 0;
+  if (h === 'service' && ['emergency_access', 'bus', 'drive-through'].includes(t.service)) return 0;
+  const o = t['oneway:motor_vehicle'] || t['oneway:motorcar'] || t.oneway; let f = 3;
+  if (o === 'reversible' || o === 'alternating') return 0;
+  if (['yes', 'true', '1'].includes(o) || (o !== 'no' && (t.junction === 'roundabout' || t.junction === 'circular' || /^motorway/.test(h)))) f = 1; else if (o === '-1') f = 2;
+  if (['destination', 'customers'].includes(a)) f |= 4;
+  if (h === 'service') f |= 8;
+  return f;
+}
+const LIMIT = { gross: 50, mittel: 50, klein: 50, zufahrt: 10 };
+function maxSpeed(t) {
+  const m = t.maxspeed, n = parseInt(m); if (n > 0) return n;
+  if (/walk/.test(m || '') || t.highway === 'living_street') return 7;
+  if (m === 'none') return 120; if (/zone:?30/i.test((m || '') + (t['zone:maxspeed'] || '') + (t['source:maxspeed'] || ''))) return 30;
+  return 0; // unbekannt
+}
+
 function toPark(e, t, pt) {
   if (['private', 'no', 'permit', 'residents'].includes(t.access)) return null;
   const p = { id: e.type[0] + e.id, k: t.amenity === 'parking' ? 'parken' : 'laden', n: t.name || '', x: r6(pt[0]), y: r6(pt[1]) };
@@ -111,7 +132,7 @@ const yes = v => v === 'yes' || v === 'only';
 function toPoi(e, t, pt) {
   const p = { id: e.type[0] + e.id, n: t.name || t.brand || '', k: t.amenity, x: r6(pt[0]), y: r6(pt[1]) };
   const put = (k, v) => { if (v) p[k] = v; };
-  put('cu', t.cuisine && t.cuisine.toLowerCase().split(/[;,]/).map(s => s.trim()).filter(Boolean));
+  put('cu', t.cuisine && t.cuisine.toLowerCase().split(/[;,]/).map(s => s.trim().replace(/ /g, '_')).filter(Boolean).map(s => ALIAS[s] || s).filter((s, i, a) => a.indexOf(s) === i));
   put('oh', t.opening_hours);
   put('tel', t['contact:phone'] || t.phone);
   put('web', t['contact:website'] || t.website);
@@ -127,7 +148,7 @@ function toPoi(e, t, pt) {
 }
 
 export function toPack(elements, area, date) {
-  const pack = { v: 1, id: area.id, date, roads: [], rails: [], areas: [], pois: [], parks: [] };
+  const pack = { v: 1, id: area.id, date, roads: [], rails: [], areas: [], pois: [], parks: [], turns: [] };
   const seen = new Set();
   for (const e of elements) {
     const key = e.type[0] + e.id;
@@ -151,8 +172,12 @@ export function toPack(elements, area, date) {
     }
     if (e.type === 'way') {
       if (ROADS[t.highway] && e.nodes && e.nodes.length === g.length)
-        pack.roads.push([e.id, ROADS[t.highway], t.name || '', flags(t), e.nodes, g]);
+        pack.roads.push([e.id, ROADS[t.highway], t.name || '', flags(t), e.nodes, g, carFlags(t), maxSpeed(t), ['roundabout', 'circular'].includes(t.junction) ? 1 : 0, '']);
       else if (t.railway && t.tunnel !== 'yes') pack.rails.push([e.id, g]);
+    }
+    if (e.type === 'relation' && t.type === 'restriction' && t.restriction && !/motorcar|motor_vehicle/.test(t.except || '')) {
+      const m = r => (e.members || []).filter(x => x.role === r), via = m('via'), k = /^(no|only)_/.exec(t.restriction)?.[1];
+      if (k && via.length === 1 && via[0].type === 'node') for (const a of m('from')) for (const b of m('to')) pack.turns.push([`${key}_${a.ref}_${b.ref}`, k === 'only' ? 1 : 0, a.ref, via[0].ref, b.ref]);
     }
     const kind = areaKind(t);
     if (kind && e.type === 'way' && g.length > 3 && same(g[0], g[g.length - 1])) pack.areas.push([key, kind, t.name || '', [g]]);
@@ -163,12 +188,36 @@ export function toPack(elements, area, date) {
     }
     seen.add(key);
   }
+  nameSidewalks(pack.roads);
   return pack;
+}
+
+// Namenlose Gehwege bekommen den Namen der Strasse, neben der sie verlaufen
+function nameSidewalks(roads) {
+  const cell = .0006, grid = new Map(), key = (x, y) => Math.floor(x / cell / 1.6) + ',' + Math.floor(y / cell);
+  for (const r of roads) if (r[2] && !['weg', 'treppe'].includes(r[1])) for (let i = 1; i < r[5].length; i++) {
+    const a = r[5][i - 1], b = r[5][i], n = Math.max(1, Math.ceil(meters(a, b) / 30));
+    for (let k = 0; k < n; k++) { const c = key(a[0] + (b[0] - a[0]) * (k + .5) / n, a[1] + (b[1] - a[1]) * (k + .5) / n); if (!grid.has(c)) grid.set(c, []); grid.get(c).push([a, b, r[2]]); }
+  }
+  for (const r of roads) {
+    if (r[2] || r[1] !== 'weg') continue; const g = r[5], votes = {}; let tot = 0;
+    for (let i = 1; i < g.length; i++) {
+      const a = g[i - 1], b = g[i], len = meters(a, b), p = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; tot += len; let best = 28, name = '';
+      const X = Math.floor(p[0] / cell / 1.6), Y = Math.floor(p[1] / cell), kx = Math.cos(p[1] * Math.PI / 180) * 111195, ky = 111195;
+      for (let x = X - 1; x <= X + 1; x++) for (let y = Y - 1; y <= Y + 1; y++) for (const [c, d, n] of grid.get(x + ',' + y) || []) {
+        let t = Math.abs(bearing(a, b) - bearing(c, d)) % 180; if (t > 90) t = 180 - t; if (t > 22) continue;
+        const ax = (c[0] - p[0]) * kx, ay = (c[1] - p[1]) * ky, dx = (d[0] - c[0]) * kx, dy = (d[1] - c[1]) * ky, l = dx * dx + dy * dy, u = l ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l)) : 0, m = Math.hypot(ax + u * dx, ay + u * dy);
+        if (m < best) { best = m; name = n; }
+      }
+      if (name) votes[name] = (votes[name] || 0) + len;
+    }
+    const w = Object.entries(votes).sort((a, b) => b[1] - a[1])[0]; if (w && w[1] > tot * .55) r[9] = w[0];
+  }
 }
 
 // Mehrere Stadtteile zusammenlegen, doppelte Objekte an den Rändern entfernen
 export function mergePacks(packs) {
-  const out = { roads: [], rails: [], areas: [], pois: [], parks: [] };
+  const out = { roads: [], rails: [], areas: [], pois: [], parks: [], turns: [] };
   for (const k of Object.keys(out)) {
     const seen = new Set();
     for (const p of packs) for (const x of p[k] || []) {
@@ -297,31 +346,102 @@ export function route(g, from, to, avoid = null) {
   return { coords, edges, dist: total, min: Math.max(1, Math.round(total / SPEED[g.mode])), steps: describe(g, coords, edges, seg), gapStart: s.d, gapEnd: z.d };
 }
 
+// ---------- Auto ----------
+// Sucht über gerichtete Strassenstücke, damit Abbiegeverbote gelten. Kosten in Sekunden.
+export function buildCar(roads, turns = []) {
+  const index = new Map(), pts = [], ea = [], eb = [], len = [], sec = [], way = [], dir = [], wid = [], lim = [];
+  const node = (id, p) => { let i = index.get(id); if (i === undefined) { i = pts.length; index.set(id, i); pts.push(p); } return i; };
+  roads.forEach((r, w) => {
+    const c = r[6]; if (!c || !(c & 3)) return; const max = r[7] || LIMIT[r[1]], v = c & 8 ? 8 : Math.min(max * .62, 60) , f = c & 4 ? 6 : c & 8 ? 2 : r[1] === 'gross' ? 1 : r[1] === 'mittel' ? 1.05 : 1.2;
+    for (let i = 1; i < r[4].length; i++) { const a = node(r[4][i - 1], r[5][i - 1]), b = node(r[4][i], r[5][i]); if (a === b) continue; const d = meters(pts[a], pts[b]); ea.push(a); eb.push(b); len.push(d); sec.push([d / v * 3.6, f]); way.push(w); wid.push(r[0]); dir.push(c & 3); lim.push(r[7] || 0); }
+  });
+  const n = pts.length, start = new Int32Array(n + 1); for (let i = 0; i < ea.length; i++) { start[ea[i] + 1]++; start[eb[i] + 1]++; } for (let i = 0; i < n; i++) start[i + 1] += start[i];
+  const adj = new Int32Array(ea.length * 2), fill = start.slice(); for (let i = 0; i < ea.length; i++) { adj[fill[ea[i]]++] = i; adj[fill[eb[i]]++] = i; }
+  const rules = new Map(); for (const [, only, from, via, to] of turns) { const v = index.get(via); if (v === undefined) continue; if (!rules.has(v)) rules.set(v, []); rules.get(v).push([only, from, to]); }
+  const g = { mode: 'auto', roads, pts, ea, eb, len, sec, way, wid, dir, lim, start, adj, rules };
+  // nur Strassen, die man erreicht und wieder verlassen kann
+  const seen = f => { const s = new Uint8Array(n), st = [hub]; s[hub] = 1; while (st.length) { const u = st.pop(); for (let j = start[u]; j < start[u + 1]; j++) { const e = adj[j], fw = ea[e] === u, v = fw ? eb[e] : ea[e]; if (!(dir[e] & (fw === f ? 1 : 2)) || s[v]) continue; s[v] = 1; st.push(v); } } return s; };
+  let hub = 0, best = -1; g.good = new Uint8Array(n);
+  for (let t = 0; t < 30 && n; t++) { hub = Math.floor(n * ((t * .618 + .5) % 1)); const a = seen(true), b = seen(false); let c = 0; for (let i = 0; i < n; i++) c += a[i] &= b[i]; if (c > best) { best = c; g.good = a; } if (best > n * .6) break; }
+  return g;
+}
+export function allowed(g, e1, v, e2) {
+  if (e1 === e2) return g.start[v + 1] - g.start[v] === 1; // wenden nur in der Sackgasse
+  const r = g.rules.get(v); if (!r) return true; let only = false, ok = false;
+  for (const [o, from, to] of r) { if (from !== g.wid[e1]) continue; if (o) { only = true; if (to === g.wid[e2]) ok = true; } else if (to === g.wid[e2] && from !== to) return false; }
+  return !only || ok;
+}
+function snapCar(g, p) {
+  const kx = Math.cos(p[1] * Math.PI / 180) * 111195, ky = 111195; let best = null, bd = Infinity;
+  for (let e = 0; e < g.ea.length; e++) {
+    if (!g.good[g.ea[e]] || !g.good[g.eb[e]]) continue; const a = g.pts[g.ea[e]], b = g.pts[g.eb[e]], ax = (a[0] - p[0]) * kx, ay = (a[1] - p[1]) * ky; if (Math.abs(ax) > 900 || Math.abs(ay) > 900) continue;
+    const dx = (b[0] - a[0]) * kx, dy = (b[1] - a[1]) * ky, l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l)) : 0, d = Math.hypot(ax + t * dx, ay + t * dy);
+    if (d < bd) { bd = d; best = { e, t, d, p: [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])] }; }
+  }
+  return best;
+}
+export function routeCar(g, from, to) {
+  if (!g.ea.length) return { error: 'alt' }; const s = snapCar(g, from), z = snapCar(g, to); if (!s) return { error: 'start' }; if (!z) return { error: 'ziel' }; if (s.d > 400) return { error: 'start' }; if (z.d > 400) return { error: 'ziel' };
+  const { pts, ea, eb, sec, start, adj, dir } = g, N = ea.length * 2, D = new Float64Array(N).fill(Infinity), T = new Float64Array(N), P = new Int32Array(N).fill(-1), done = new Uint8Array(N), H = new Heap();
+  // Zustand: Strassenstück * 2 + (0 = Richtung b, 1 = Richtung a)
+  const est = u => meters(pts[u], z.p) / 60 * 3.6 * .95, W = e => sec[e][0] * sec[e][1], can = (e, r) => dir[e] & (r ? 2 : 1);
+  if (s.e === z.e && can(s.e, z.t >= s.t ? 0 : 1)) return finish(g, s, z, [s.e * 2 + (z.t >= s.t ? 0 : 1)], sec[s.e][0] * Math.abs(z.t - s.t));
+  for (const r of [0, 1]) if (can(s.e, r)) { const q = r ? s.t : 1 - s.t, x = s.e * 2 + r; D[x] = W(s.e) * q; T[x] = sec[s.e][0] * q; H.push(D[x] + est(r ? ea[s.e] : eb[s.e]), x); }
+  let best = Infinity, end = -1, bt = 0, er = 0;
+  while (H.k.length) {
+    if (H.k[0] >= best) break; const x = H.pop(); if (done[x]) continue; done[x] = 1; const e = x >> 1, r = x & 1, v = r ? ea[e] : eb[e], u = r ? eb[e] : ea[e];
+    for (let j = start[v]; j < start[v + 1]; j++) {
+      const e2 = adj[j], r2 = ea[e2] === v ? 0 : 1; if (!can(e2, r2) || !allowed(g, e, v, e2)) continue;
+      const w = r2 ? ea[e2] : eb[e2]; let pen = 0;
+      if (e === e2) pen = 40; else if (start[v + 1] - start[v] > 2) { let t = bearing(pts[v], pts[w]) - bearing(pts[u], pts[v]); t = ((t + 540) % 360) - 180; pen = Math.abs(t) < 35 ? 1 : t < 0 ? 11 : 6; if (Math.abs(t) > 150) pen = 25; }
+      if (e2 === z.e) { const q = r2 ? 1 - z.t : z.t, c = D[x] + pen + W(e2) * q; if (c < best) { best = c; end = x; er = r2; bt = T[x] + pen + sec[e2][0] * q; } }
+      const y = e2 * 2 + r2, c = D[x] + pen + W(e2); if (c < D[y]) { D[y] = c; T[y] = T[x] + pen + sec[e2][0]; P[y] = x; H.push(c + est(w), y); }
+    }
+  }
+  if (end < 0) return { error: 'getrennt' }; const ch = [z.e * 2 + er]; for (let x = end; x >= 0; x = P[x]) ch.push(x); return finish(g, s, z, ch.reverse(), bt);
+}
+function finish(g, s, z, chain, secs) {
+  const edges = chain.map(x => x >> 1), coords = [s.p]; for (let i = 0; i < chain.length - 1; i++) coords.push(g.pts[chain[i] & 1 ? g.ea[edges[i]] : g.eb[edges[i]]]); coords.push(z.p);
+  let total = 0; const seg = []; for (let i = 1; i < coords.length; i++) { const d = meters(coords[i - 1], coords[i]); seg.push(d); total += d; }
+  return { coords, edges, chain, dist: total, sec: secs, min: Math.max(1, Math.round(secs / 60)), steps: describe(g, coords, edges, seg), limits: edges.map(e => g.lim[e]), gapEnd: z.d };
+}
+// Beste Kombination aus Fahrt, Parkplatz, Gebühr und Fussweg
+export function carPlan(car, foot, from, poi, parks, opt = {}) {
+  return bestParking(foot, poi, parks.filter(p => !p.kunden && !['street_side', 'lane'].includes(p.art) || opt.all), { n: 5, ...opt }).map(x => ({ ...x, r: routeCar(car, from, [x.p.x, x.p.y]) })).filter(x => !x.r.error).map(x => ({ ...x, total: x.r.min + x.min, rank: x.r.sec / 60 + x.score })).sort((a, b) => a.rank - b.rank).slice(0, 3);
+}
+
 const COMPASS = ['Norden', 'Nordosten', 'Osten', 'Südosten', 'Süden', 'Südwesten', 'Westen', 'Nordwesten'];
 
 function describe(g, coords, edges, seg) {
-  let runs = [];
-  edges.forEach((e, i) => {
-    const r = g.roads[g.way[e]], name = r[2] || (r[1] === 'treppe' ? '#treppe' : '');
-    const last = runs[runs.length - 1];
-    if (last && last.name === name) { last.d += seg[i]; last.b = i + 1; } else runs.push({ name, d: seg[i], a: i, b: i + 1 });
-  });
-  // kurze namenlose Stücke (Überwege, Gehwegecken) gehören zum vorherigen Abschnitt
-  const out = [];
-  for (const r of runs) {
-    const last = out[out.length - 1];
-    if (last && ((r.d < 40 && r.name === '') || r.name === last.name)) { last.d += r.d; last.b = r.b; }
-    else if (last && last.d < 15 && out.length === 1 && last.name === '') { r.d += last.d; r.a = last.a; out[0] = r; }
-    else out.push(r);
-  }
+  let runs = []; const car = g.mode === 'auto';
   const along = (i, dir) => { // Punkt rund 15 m vor oder nach der Abzweigung, glättet Zacken
     let d = 0, j = i;
     while (j + dir >= 0 && j + dir < coords.length && d < 15) { d += meters(coords[j], coords[j + dir]); j += dir; }
     return coords[j];
   };
+  edges.forEach((e, i) => {
+    const r = g.roads[g.way[e]], name = r[2] || r[9] || (r[1] === 'treppe' ? '#treppe' : '');
+    const last = runs[runs.length - 1], rb = car && r[8];
+    if (last && last.rb && rb) { last.d += seg[i]; last.b = i + 1; return; }
+    if (car && last && !rb && !last.rb && last.name === name) { // gleiche Strasse, aber Abbiegen an einer Kreuzung
+      let t = bearing(coords[i], along(i, 1)) - bearing(along(i, -1), coords[i]); t = Math.abs(((t + 540) % 360) - 180); const v = g.ea[e] === g.ea[edges[i - 1]] || g.ea[e] === g.eb[edges[i - 1]] ? g.ea[e] : g.eb[e];
+      if (t > 50 && (last.d > 25 || !last.cut) && g.start[v + 1] - g.start[v] > 2) { runs.push({ name, d: seg[i], a: i, b: i + 1, cut: 1 }); return; }
+    }
+    if (last && last.name === name && !last.rb === !rb) { last.d += seg[i]; last.b = i + 1; } else runs.push({ name, d: seg[i], a: i, b: i + 1, rb: rb ? 1 : 0 });
+  });
+  // kurze namenlose Stücke (Überwege, Gehwegecken) gehören zum vorherigen Abschnitt
+  const out = [];
+  for (const r of runs) {
+    const last = out[out.length - 1];
+    if (last && !r.rb && !last.rb && !r.cut && ((r.d < (car ? 20 : 40) && r.name === '') || r.name === last.name || (r.d < (car ? 7 : 16) && r.name !== '#treppe'))) { last.d += r.d; last.b = r.b; }
+    else if (last && !r.rb && !last.rb && last.d < 15 && out.length === 1 && last.name === '') { r.d += last.d; r.a = last.a; out[0] = r; }
+    else out.push(r);
+  }
   const steps = out.map((r, i) => {
-    const what = r.name === '#treppe' ? 'die Treppe' : r.name || (g.mode === 'velo' ? 'den Weg' : 'den Fussweg');
+    const what = r.name === '#treppe' ? 'die Treppe' : r.name || (car ? 'die Zufahrt' : g.mode === 'velo' ? 'den Weg' : 'den Fussweg');
     const b = bearing(coords[r.a], along(r.a, 1));
+    if (r.rb) { let n = 0; for (let k = r.a; k < r.b; k++) { const v = g.ea[edges[k]] === g.ea[edges[k + 1]] || g.ea[edges[k]] === g.eb[edges[k + 1]] ? g.ea[edges[k]] : g.eb[edges[k]]; for (let j = g.start[v]; j < g.start[v + 1]; j++) { const e = g.adj[j]; if (!g.roads[g.way[e]][8] && g.dir[e] & (g.ea[e] === v ? 1 : 2)) { n++; break; } } } const nx = out[i + 1]; return { t: `Im Kreisverkehr die ${Math.max(1, n)}. Ausfahrt nehmen${nx?.name ? ` auf ${nx.name}` : ''}`, d: r.d, at: coords[r.a], dir: 'kreis' }; }
+    if (i && out[i - 1].rb) return { t: `Weiter auf ${what}`, d: r.d, at: coords[r.a], dir: 'gerade' };
     if (!i) return { t: `Nach ${COMPASS[Math.round(((b + 360) % 360) / 45) % 8]} auf ${what}`, d: r.d, at: coords[r.a], dir: 'start' };
     let turn = b - bearing(along(r.a, -1), coords[r.a]); turn = ((turn + 540) % 360) - 180;
     const abs = Math.abs(turn), side = turn > 0 ? 'rechts' : 'links';
@@ -349,6 +469,8 @@ export const CUISINES = {
   currywurst: 'Currywurst', sausage: 'Wurst', friture: 'Pommes', ethiopian: 'Äthiopisch', syrian: 'Syrisch', persian: 'Persisch', israeli: 'Israelisch',
   african: 'Afrikanisch', georgian: 'Georgisch', peruvian: 'Peruanisch', salad: 'Salat', soup: 'Suppe', bubble_tea: 'Bubble Tea', donut: 'Donuts', pasta: 'Pasta',
 };
+Object.assign(CUISINES, { argentinian: 'Argentinisch', cuban: 'Kubanisch', european: 'Europäisch', fine_dining: 'Gehobene Küche', fish_and_chips: 'Fish and Chips', crepe: 'Crêpes', hawaiian: 'Hawaiianisch', indonesian: 'Indonesisch', jewish: 'Jüdisch', juice: 'Säfte', middle_eastern: 'Nahöstlich', moroccan: 'Marokkanisch', nepalese: 'Nepalesisch', oriental: 'Orientalisch', pancake: 'Pfannkuchen', pastry: 'Gebäck', portuguese: 'Portugiesisch', tea: 'Tee', venezuelan: 'Venezolanisch', waffle: 'Waffeln', dumpling: 'Teigtaschen', tacos: 'Tacos', canteen: 'Kantine', hot_dog: 'Hotdog', brazilian: 'Brasilianisch', turkmen: 'Turkmenisch', afghan: 'Afghanisch', ukrainian: 'Ukrainisch', polish: 'Polnisch', malaysian: 'Malaysisch', taiwanese: 'Taiwanisch', balkan: 'Balkan', croatian: 'Kroatisch', cheese: 'Käse', chocolate: 'Schokolade' });
+const ALIAS = { grill: 'barbecue', bbq: 'barbecue', fries: 'friture', italian_pizza: 'pizza', dumplings: 'dumpling', coffee: 'coffee_shop', cafe: 'coffee_shop', doner: 'kebab', 'döner': 'kebab', burgers: 'burger', noodles: 'noodle', sandwiches: 'sandwich', vietnam: 'vietnamese', deutsch: 'german', steak: 'steak_house', tee: 'tea', cakes: 'cake', arabic: 'arab', crepes: 'crepe', 'crêpe': 'crepe', wok: 'asian' };
 export const cuisineName = c => CUISINES[c] || (c[0].toUpperCase() + c.slice(1)).replace(/_/g, ' ');
 
 // Gericht → Küchen, in denen es das üblicherweise gibt. OpenStreetMap kennt keine Speisekarten.

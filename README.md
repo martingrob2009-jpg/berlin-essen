@@ -38,7 +38,7 @@ Foto machen, Umriss anpassen, Angaben prüfen, speichern. Karten lassen sich als
 
 - Bewertungen, Fotos, Speisekarten und Essenspreise gibt es in OpenStreetMap nicht. Die Suche nach Gerichten geht deshalb über die Küche.
 - Öffnungszeiten, Parkgebühren und Einfahrtshöhen sind lückenhaft und können veraltet sein.
-- Autonavigation ist noch nicht drin.
+- Die Autonavigation rechnet offline mit Einbahnstrassen, Abbiegeverboten und Tempolimits aus OpenStreetMap. Verbote über mehrere Strassenstücke, zeitabhängige Regeln, Staus und neue Sperrungen kennt sie nicht.
 
 ## Anpassen
 

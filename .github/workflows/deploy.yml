@@ -27,7 +27,7 @@ jobs:
           set -e
           sudo apt-get update -q
           sudo apt-get install -yq osmium-tool
-          curl -fsSL --retry 3 -o /tmp/berlin.osm.pbf https://download.geofabrik.de/europe/germany/berlin-latest.osm.pbf
+          curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors -o /tmp/berlin.osm.pbf https://download.geofabrik.de/europe/germany/berlin-latest.osm.pbf
           DATUM=$(osmium fileinfo -g header.option.osmosis_replication_timestamp /tmp/berlin.osm.pbf)
           osmium extract -s smart -b 13.26,52.46,13.49,52.58 -o /tmp/teil.osm /tmp/berlin.osm.pbf
           node tools/build-data.mjs /tmp/teil.osm "${DATUM:-$(date -u +%FT%TZ)}"

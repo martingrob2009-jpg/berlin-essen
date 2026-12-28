@@ -19,7 +19,7 @@ let data = O.mergePacks([]), packs = {}, streets = [], graphs = {}, user = { pla
 let pos = null, watch = null, follow = false, cur = null, busy = null, view = 'list', nav = null, pickStart = null;
 const flt = { kind: '', open: false, veg: false, vgn: false, cu: '' };
 const parkFlt = { free: false, maxMin: 10 };
-const graph = m => graphs[m] || (graphs[m] = O.buildGraph(data.roads, m));
+const graph = m => graphs[m] || (graphs[m] = m === 'auto' ? O.buildCar(data.roads, data.turns) : O.buildGraph(data.roads, m));
 const oldest = () => Object.values(packs).map(p => p.date).sort()[0];
 const place = id => user.places[id] || {};
 const saveUser = () => put('user', 'main', user).catch(() => toast('Speichern hat nicht geklappt. Ist der Speicher voll?'));
@@ -180,7 +180,7 @@ function viewPoi() {
   const tags = [p.vgn ? 'vegan' : p.veg ? 'vegetarisch' : '', p.hal && 'halal', p.out && 'Plätze draussen', p.rs && 'rollstuhlgängig'].filter(Boolean).join(', ');
   const dl = [['Zeiten', oh && esc(oh).replace(/\n/g, '<br>')], ['Adresse', esc(p.adr)], ['Telefon', p.tel && `<a href="tel:${esc(p.tel.split(';')[0].replace(/[^+\d]/g, ''))}">${esc(p.tel)}</a>`], ['Website', p.web && `<a href="${esc(web(p.web))}" target="_blank" rel="noopener">${esc(p.web.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>`], ['Speisekarte', p.menu && `<a href="${esc(web(p.menu))}" target="_blank" rel="noopener">online ansehen</a>`], ['Gut zu wissen', tags]].filter(x => x[1]);
   body.innerHTML = `<button class="back" data-go="list">‹ Alle Lokale</button><h1>${esc(p.n)}</h1><p class="mute">${esc([O.KINDS[p.k], cuText(p), pos && fmtM(O.meters(pos.p, [p.x, p.y]))].filter(Boolean).join(' · '))}</p><p>${statusHtml(p)}</p>
-  <div class="btns"><button class="btn main" data-act="route">Route</button><button class="btn" data-act="fav" aria-pressed="${!!u.fav}">${u.fav ? '★ Gemerkt' : '☆ Merken'}</button><button class="btn" data-act="parken">Parkplätze</button></div>
+  <div class="btns"><button class="btn main" data-act="route">Route</button><button class="btn" data-act="drive">Mit dem Auto</button><button class="btn" data-act="fav" aria-pressed="${!!u.fav}">${u.fav ? '★ Gemerkt' : '☆ Merken'}</button><button class="btn" data-act="parken">Parkplätze</button></div>
   <dl>${dl.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>
   <h2>Meine Besuche</h2><div class="strip">${D.ofPlace(p.id).map(e => `<button data-visit="${e.id}">${e.thumb ? `<img src="${thumbUrl(e)}" alt="${esc(e.dish || 'Besuch')}">` : `<span>${esc(e.dish || 'Besuch')}</span>`}</button>`).join('')}</div><button class="btn" data-act="visit">Besuch mit Foto eintragen</button><h2><label for="note">Meine Notiz</label></h2><textarea id="note" placeholder="Was war gut? Was kostet es?">${esc(u.note)}</textarea>
   <p class="mute">Stand der Daten: ${oldest() ? fmtD(oldest()) : 'unbekannt'}. Zeiten können veraltet sein, besonders an Feiertagen. Ruf im Zweifel an.</p><div id="near"></div>`;
@@ -204,7 +204,7 @@ function viewPark() {
 }
 function viewParkOne() {
   const p = cur;
-  body.innerHTML = `<button class="back" data-go="park">‹ Alle Parkplätze</button><h1>${esc(parkTitle(p))}</h1><p>${esc(parkInfo(p))}</p>${p.oh ? `<p>Zeiten: ${esc(p.oh)}</p>` : ''}${p.op ? `<p class="mute">Betreiber: ${esc(p.op)}</p>` : ''}<div class="btns"><button class="btn main" data-act="route">Route zu Fuss oder Velo</button></div><p class="mute">Es gilt das Schild vor Ort. Angaben von ${oldest() ? fmtD(oldest()) : 'unbekannt'}.</p>`;
+  body.innerHTML = `<button class="back" data-go="park">‹ Alle Parkplätze</button><h1>${esc(parkTitle(p))}</h1><p>${esc(parkInfo(p))}</p>${p.oh ? `<p>Zeiten: ${esc(p.oh)}</p>` : ''}${p.op ? `<p class="mute">Betreiber: ${esc(p.op)}</p>` : ''}<div class="btns"><button class="btn main" data-act="drive">Mit dem Auto hin</button><button class="btn" data-act="route">Zu Fuss oder Velo</button></div><p class="mute">Es gilt das Schild vor Ort. Angaben von ${oldest() ? fmtD(oldest()) : 'unbekannt'}.</p>`;
 }
 function nearParking() {
   const box = $('#near'); box.innerHTML = '<h2>Die besten Parkplätze</h2><p>Wird berechnet …</p>'; box.scrollIntoView();
@@ -217,14 +217,28 @@ function nearParking() {
 }
 
 // ---------- Routen ----------
-const ERR = { leer: 'Hier sind keine Wege gespeichert. Lade zuerst den Stadtteil.', start: 'Dein Start liegt ausserhalb der geladenen Stadtteile.', ziel: 'Das Ziel liegt ausserhalb der geladenen Stadtteile.', getrennt: 'Keine Verbindung gefunden. Lade den Stadtteil dazwischen.' };
+const ERR = { alt: 'Für die Autonavigation braucht die App neue Kartendaten. Tippe unter „Offline“ auf „Neue Daten laden“ oder warte kurz im WLAN.', parken: 'In der Nähe habe ich keinen Parkplatz gefunden, den man mit dem Auto erreicht.', leer: 'Hier sind keine Wege gespeichert. Lade zuerst den Stadtteil.', start: 'Dein Start liegt ausserhalb der geladenen Stadtteile.', ziel: 'Das Ziel liegt ausserhalb der geladenen Stadtteile.', getrennt: 'Keine Verbindung gefunden. Lade den Stadtteil dazwischen.' };
+// Auto zu einem Lokal: Parkplatz wählen, hinfahren, Rest zu Fuss
+function startDrive(p) {
+  if (!pos) locate(); lock?.release?.();
+  nav = { mode: 'auto', to: [p.x, p.y], name: p.n || parkTitle(p), poi: p.k === 'parken' || p.k === 'laden' ? null : p, from: pos ? pos.p : null, live: !!pos, r: null, pick: 0 };
+  if (nav.from) calc(true); go('nav', 'mid'); navigator.wakeLock?.request('screen').then(l => { lock = l; }).catch(() => {});
+}
+function calcCar(fit) {
+  const g = graph('auto'); nav.alt = null; said = ''; nav.step = 0; nav.at = Date.now();
+  if (!g.ea.length) nav.r = { error: 'alt' };
+  else if (nav.poi && !nav.park) { nav.plans = O.carPlan(g, graph('fuss'), nav.from, nav.poi, data.parks, parkFlt); if (!nav.plans.length) nav.plans = O.carPlan(g, graph('fuss'), nav.from, nav.poi, data.parks, { ...parkFlt, maxMin: 20, all: true }); const x = nav.plans[nav.pick]; if (x) { nav.r = x.r; nav.park = x.p; nav.walk = x.min; nav.to = [x.p.x, x.p.y]; } else nav.r = { error: 'parken' }; }
+  else nav.r = O.routeCar(g, nav.from, nav.to);
+  if (nav.r.error) return drawRoute([]); nav.left = nav.r.dist; drawRoute([nav.r.coords]); if (fit) fitTo(nav.r.coords);
+}
 function startRoute(target, name) {
   if (!pos) { locate(); }
-  nav = { to: target, name, mode: nav?.mode || 'fuss', from: pos ? pos.p : null, live: !!pos, r: null };
+  nav = { to: target, name, mode: nav?.mode === 'velo' ? 'velo' : 'fuss', from: pos ? pos.p : null, live: !!pos, r: null };
   if (nav.from) calc(true); go('nav', 'mid');
   navigator.wakeLock?.request('screen').then(l => { lock?.release?.(); lock = l; }).catch(() => {}); // Bildschirm bleibt an
 }
 function calc(fit) {
+  if (nav.mode === 'auto') return calcCar(fit);
   nav.r = O.route(graph(nav.mode), nav.from, nav.to); nav.alt = null; said = '';
   if (!nav.r.error && nav.r.dist > 250) { const a = O.route(graph(nav.mode), nav.from, nav.to, new Set(nav.r.edges)), alt = nav.r.edges.filter(e => a.edges?.includes(e)).length; if (!a.error && alt < nav.r.edges.length * .8) nav.alt = a; } nav.step = 0; nav.left = nav.r.dist; nav.at = Date.now();
   if (nav.r.error) { drawRoute([]); return; }
@@ -241,14 +255,25 @@ function progress() {
     if (d < bd) { bd = d; bi = i; bt = t; }
   }
   if (bd > Math.max(50, pos.acc * 1.5) && Date.now() - nav.at > 10000) { nav.from = pos.p; calc(false); toast('Route neu berechnet.'); return; }
+  nav.lim = nav.r.limits?.[bi] || 0;
   let left = O.meters(c[bi], c[bi + 1]) * (1 - bt); for (let i = bi + 1; i < c.length - 1; i++) left += O.meters(c[i], c[i + 1]);
   nav.left = left; const done = nav.r.dist - left; let sum = 0, k = 0;
   nav.r.steps.forEach((s, i) => { if (sum <= done + 5) k = i; sum += s.d; });
   nav.step = left < 25 ? nav.r.steps.length - 1 : Math.min(k, nav.r.steps.length - 2);
   const nx = nav.r.steps[nav.step + 1], gap = nav.r.steps.slice(0, nav.step + 1).reduce((a, s) => a + s.d, 0) - done;
-  if (left < 25) speak('Ziel erreicht'); else if (nx && gap < (nav.mode === 'velo' ? 70 : 35)) speak(`In ${Math.max(10, Math.round(gap / 10) * 10)} Metern: ${nx.t}`);
+  if (O.meters(pos.p, nav.from) > 25 && !nav.moved) { nav.moved = true; follow = true; } // Karte folgt, sobald du losgehst
+  const far = { velo: 70, auto: 160 }[nav.mode] || 35, close = { velo: 25, auto: 45 }[nav.mode] || 0;
+  if (left < 25) speak('Ziel erreicht'); else if (nx && nx.dir !== 'ziel' && gap < close) speak(`Jetzt ${nx.t[0].toLowerCase() + nx.t.slice(1)}`, `${nav.step}b`); else if (nx && nx.dir !== 'ziel' && gap < far && said !== `${nav.step}b`) speak(`In ${Math.max(10, Math.round(gap / 10) * 10)} Metern ${nx.t[0].toLowerCase() + nx.t.slice(1)}`, `${nav.step}a`);
+}
+const arrive = min => new Date(Date.now() + min * 6e4).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' });
+function viewCar() {
+  const { r } = nav, head = `<button class="back" data-act="navEnd">‹ Fahrt beenden</button><h1>${esc(nav.name)}</h1><div class="btns"><button class="btn" data-act="voice" aria-pressed="${voice}">Stimme ${voice ? 'an' : 'aus'}</button><button class="btn" data-act="pick">Start wählen</button></div>`;
+  if (!r) return body.innerHTML = head + `<p>${pickStart ? 'Tippe auf der Karte auf deinen Startpunkt.' : 'Ich suche deinen Standort.'}</p>`; if (r.error) return body.innerHTML = head + `<p>${ERR[r.error]}</p>`;
+  const min = Math.max(1, Math.round(r.sec / 60 * nav.left / Math.max(1, r.dist)));
+  body.innerHTML = head + `<p>${nav.live && nav.left < 25 ? '<b>Angekommen.</b>' : `<b>${min} Min.</b> · ${fmtM(nav.left)} · Ankunft ${arrive(min)}`}${nav.live && nav.lim ? ` · <span class="lim" aria-label="Tempolimit laut Karte">${nav.lim}</span>` : ''}</p>${nav.park ? `<p>Parken: <b>${esc(parkTitle(nav.park))}</b>, ${esc(parkInfo(nav.park))}. Dann ${nav.walk} Min. zu Fuss.</p><div class="btns"><button class="btn" data-act="walk">Ab hier zu Fuss</button>${nav.plans.map((x, i) => i === nav.pick ? '' : `<button class="btn" data-plan="${i}">${esc(parkTitle(x.p))}: ${x.r.min} + ${x.min} Min.</button>`).join('')}</div>` : ''}<ol class="steps">${r.steps.map((s, i) => `<li class="${nav.live && i === nav.step ? 'now' : ''}"><span>${esc(s.t)}</span><span class="mute">${s.d ? fmtM(s.d) : ''}</span></li>`).join('')}</ol><p class="mute">Zeit ohne Stau und Parkplatzsuche. Neue Sperrungen und Baustellen kennt die App nicht. Es gelten die Schilder. Lass den Beifahrer das Handy bedienen.</p>`;
 }
 function viewNav() {
+  if (nav.mode === 'auto') return viewCar();
   const { r, mode } = nav;
   const head = `<button class="back" data-act="navEnd">‹ Route beenden</button><h1>${esc(nav.name)}</h1><div class="btns"><button class="btn ${mode === 'fuss' ? 'main' : ''}" data-mode="fuss" aria-pressed="${mode === 'fuss'}">Zu Fuss</button><button class="btn ${mode === 'velo' ? 'main' : ''}" data-mode="velo" aria-pressed="${mode === 'velo'}">Velo</button><button class="btn" data-act="voice" aria-pressed="${voice}">Stimme ${voice ? 'an' : 'aus'}</button><button class="btn" data-act="pick">Start wählen</button></div>`;
   if (!r) { body.innerHTML = head + `<p>${pickStart ? 'Tippe auf der Karte auf deinen Startpunkt.' : 'Ich suche deinen Standort. Du kannst den Start auch auf der Karte antippen.'}</p>`; return; }
@@ -278,7 +303,7 @@ $('#radar').onclick = () => toggleRadar(false);
 
 // ---------- Stimme ----------
 let voice = false, said = '', lock = null;
-function speak(t) { if (!voice || !('speechSynthesis' in window) || t === said) return; said = t; const u = new SpeechSynthesisUtterance(t); u.lang = 'de-DE'; speechSynthesis.cancel(); speechSynthesis.speak(u); }
+function speak(t, id = t) { if (!voice || !('speechSynthesis' in window) || id === said) return; said = id; const u = new SpeechSynthesisUtterance(t); u.lang = 'de-DE'; speechSynthesis.cancel(); speechSynthesis.speak(u); }
 
 // ---------- Standort ----------
 function gpsOff() { if (watch !== null) navigator.geolocation.clearWatch(watch); watch = null; pos = null; follow = false; if (nav) nav.live = false; $('#gps').classList.remove('on'); drawMarks(); render(); toast('Standort ist aus.'); }
@@ -341,6 +366,7 @@ async function loadPacks() {
   packs = {}; const all = [];
   for (const a of O.AREAS) { const r = await get('packs', a.id); if (!r) continue; try { all.push(await O.gunzipJson(r.blob)); packs[a.id] = { hash: r.hash, date: r.date, bytes: r.blob.size, n: r.n }; } catch { /* beschädigt: wird als nicht geladen gezeigt */ } }
   data = O.mergePacks(all); streets = O.streetIndex(data.roads); graphs = {}; shownKey = '\0'; await loaded; drawBase(); chips();
+  if (!noMap && all.length) { const t = setTimeout(() => toast('Die Karte wird gezeichnet …'), 1500); map.once('idle', () => clearTimeout(t)); }
 }
 let free = null;
 async function viewAreas() {
@@ -380,6 +406,7 @@ document.addEventListener('click', e => {
   if (d.poi) return openPlace(findPoi(d.poi), 'poi');
   if (d.park) return openPlace(data.parks.find(p => p.id === d.park), 'parkOne');
   if (d.street) { const s = O.search($('#q').value, data.pois, streets).streets[d.street]; follow = false; sheet('low'); return map.easeTo({ center: s.p, zoom: 16.5 }); }
+  if (d.plan) { nav.pick = +d.plan; const x = nav.plans[nav.pick]; nav.r = x.r; nav.park = x.p; nav.walk = x.min; nav.to = [x.p.x, x.p.y]; nav.step = 0; nav.left = x.r.dist; nav.at = Date.now(); drawRoute([x.r.coords]); fitTo(x.r.coords); return render(); }
   if (d.mode) { nav.mode = d.mode; if (nav.from) calc(true); return render(); }
   if (d.load) return download(O.AREAS.find(a => a.id === d.load));
   if (d.del) { if (confirm('Diesen Stadtteil vom Handy löschen? Favoriten und Notizen bleiben.')) del('packs', d.del).then(loadPacks).then(render); return; }
@@ -391,6 +418,8 @@ document.addEventListener('click', e => {
     favs: () => go('favs', 'mid'),
     wipe: async () => { if (!confirm('Favoriten, Notizen, Tagebuch, Autostandort und alle Sammelkarten endgültig löschen? Die Karten von Berlin bleiben.')) return; await clear('user'); await clear('cards'); await clear('food'); D.reset(); user = { places: {}, car: null }; C.reset(); shownKey = '\0'; render(); toast('Alles Persönliche ist gelöscht.'); },
     pick: () => { pickStart = true; sheet('low'); toast('Tippe auf der Karte auf deinen Startpunkt.'); render(); },
+    drive: () => startDrive(cur),
+    walk: () => { const p = nav.poi, at = nav.park; nav = null; startRoute([p.x, p.y], p.n); if (!pos) { nav.from = [at.x, at.y]; calc(true); render(); } },
     voice: () => { voice = !voice; said = ''; if (voice) speak('Die Stimme ist an.'); else window.speechSynthesis?.cancel(); render(); },
     alt: () => { const a = nav.r; nav.r = nav.alt; nav.alt = a; nav.step = 0; nav.left = nav.r.dist; nav.at = Date.now(); drawRoute([nav.r.coords]); fitTo(nav.r.coords); progress(); render(); },
     navEnd: () => { lock?.release?.(); lock = null; window.speechSynthesis?.cancel(); nav = null; pickStart = null; drawRoute([]); go(cur ? (cur.k === 'parken' || cur.k === 'laden' ? 'parkOne' : 'poi') : 'list', 'mid'); },
@@ -400,7 +429,7 @@ document.addEventListener('click', e => {
     tour: () => { legs = O.tour(graph('fuss'), here(), Object.values(user.places).filter(u => u.fav).map(u => u.p)); const ok = legs.filter(l => l.r).map(l => l.r.coords); go('tour', 'mid'); drawRoute(ok); if (ok.length) fitTo(ok.flat()); },
   })[d.act]?.();
 });
-$('#gps').onclick = () => pos && follow ? gpsOff() : locate();
+$('#gps').onclick = () => pos && follow && !nav ? gpsOff() : locate();
 map.on('error', e => toast('Die Karte meldet einen Fehler: ' + (e.error?.message || 'unbekannt').slice(0, 90)));
 map.on('dragstart', () => { follow = false; });
 map.on('moveend', () => { if (!pos && (view === 'list' || view === 'park')) render(); });
