@@ -1,6 +1,6 @@
 // Baut aus einem .osm-Auszug die Stadtteil-Dateien in data/.
 // Aufruf: node tools/build-data.mjs berlin.osm [Datum]
-import { createReadStream, mkdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, createReadStream, mkdirSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { createHash } from 'node:crypto';
 import { gzipSync, createGunzip } from 'node:zlib';
@@ -43,15 +43,32 @@ const hits = (e, [s, w, n, o]) => {
   return pts.length && b >= s && a <= n && d >= w && c <= o;
 };
 
-export function buildAll(elements, areas, date) {
-  return areas.map(area => ({ area, pack: toPack(elements.filter(e => hits(e, area.bbox)), area, date) }));
+// Geprüfte Tipps mit Preis: an den Ort aus OpenStreetMap hängen, sonst über die Adresse setzen
+export function addTips(packs, elements, tips) {
+  const at = e => { const g = e.type === 'node' ? [e] : e.geometry || []; return g.length ? [g.reduce((a, p) => a + p.lon, 0) / g.length, g.reduce((a, p) => a + p.lat, 0) / g.length] : null; };
+  const nr = s => String(s || '').toLowerCase().replace(/\s/g, ''), log = [];
+  tips.forEach((t, i) => {
+    const re = new RegExp(t.re, 'i'), info = { tx: t.t, ...(t.pr !== undefined && { pr: t.pr }), ...(t.ayce && { ayce: 1 }), ...(t.tip && { tip: 1 }), ...(t.st && { st: t.st }), ...(t.q && { q: t.q }) }; let n = 0;
+    for (const { pack } of packs) for (const p of pack.pois) if (re.test(p.n) && (p.g || 'essen') === t.g) { Object.assign(p, info); n++; }
+    if (!n && t.adr) {
+      const c = elements.filter(e => e.tags?.['addr:street'] === t.adr[0] && nr(e.tags['addr:housenumber']).split(/[,;–-]/).some(h => h === nr(t.adr[1]) || parseInt(h) === t.adr[1])), e = c[0], pt = e && at(e);
+      if (pt) for (const { area, pack } of packs) { const [s, w, nn, o] = area.bbox; if (pt[1] >= s && pt[1] <= nn && pt[0] >= w && pt[0] <= o) { pack.pois.push({ id: 't' + i + '_' + t.re.length, n: t.n, k: t.k, ...(t.g !== 'essen' && { g: t.g }), ...(t.cu && { cu: t.cu }), x: +pt[0].toFixed(6), y: +pt[1].toFixed(6), adr: t.adr.join(' '), ...info }); n++; } }
+    }
+    log.push(`TIPP ${n ? 'ok ' + n : 'FEHLT'} ${t.n}`);
+  });
+  return log;
+}
+
+export function buildAll(elements, areas, date, tips = []) {
+  const packs = areas.map(area => ({ area, pack: toPack(elements.filter(e => hits(e, area.bbox)), area, date) }));
+  addTips(packs, elements, tips).forEach(l => console.log(l)); return packs;
 }
 
 if (process.argv[1]?.endsWith('build-data.mjs')) {
   const [file, date = new Date().toISOString()] = process.argv.slice(2);
   const els = await readOsm(file); mkdirSync('data', { recursive: true });
   const index = {};
-  for (const { area, pack } of buildAll(els, AREAS, date)) {
+  for (const { area, pack } of buildAll(els, AREAS, date, JSON.parse(readFileSync(new URL('./tips.json', import.meta.url))))) {
     if (!pack.pois.length || !pack.roads.length) throw new Error(`Keine Daten für ${area.name}`);
     const gz = gzipSync(JSON.stringify(pack), { level: 9 });
     writeFileSync(`data/${area.id}.json.gz`, gz);

@@ -17,7 +17,8 @@ let toastT; const toast = m => { const t = $('#toast'); t.textContent = m; t.cla
 // ---------- Zustand ----------
 let data = O.mergePacks([]), packs = {}, streets = [], graphs = {}, user = { places: {}, car: null }, remote = null;
 let pos = null, watch = null, follow = false, cur = null, busy = null, view = 'list', nav = null, pickStart = null;
-const flt = { kind: '', open: false, veg: false, vgn: false, cu: '' };
+const flt = { mode: '', kind: '', open: false, veg: false, vgn: false, cu: '', max: 0, ayce: false, tip: false };
+const setMode = m => { Object.assign(flt, { mode: m, kind: '', veg: false, vgn: false, cu: '', max: 0, ayce: false, tip: false, out: false }); chips(); };
 const parkFlt = { free: false, maxMin: 10 };
 const graph = m => graphs[m] || (graphs[m] = m === 'auto' ? O.buildCar(data.roads, data.turns) : O.buildGraph(data.roads, m));
 const oldest = () => Object.values(packs).map(p => p.date).sort()[0];
@@ -114,9 +115,9 @@ function viewFoodMap() {
   body.innerHTML = `<button class="back" data-go="diary">‹ Tagebuch</button><h1>Meine Berlin-Food-Karte</h1><p class="mute">${l.length} ${l.length === 1 ? 'Ort' : 'Orte'}. Tippe auf ein Foto.</p><div class="strip">${l.map(i => `<button data-visit="${i.id}">${i.thumb ? `<img src="${thumbUrl({ ...i, upd: i.thumb.size })}" alt="${esc(i.name)}">` : `<span>${esc(i.name)}</span>`}</button>`).join('')}</div>`;
 }
 function drawPois(list) {
-  const key = list.map(p => p.id + (place(p.id).fav ? '*' : '') + (visitedIds.has(p.id) ? '+' : '')).join();
+  const key = flt.mode + list.map(p => p.id + (place(p.id).fav ? '*' : '') + (visitedIds.has(p.id) ? '+' : '')).join();
   if (key === shownKey) return; shownKey = key;
-  set('pois', list.map(p => pt([p.x, p.y], { id: p.id, n: p.n, col: col[p.k] || '#b5392b', f: !!place(p.id).fav, v: visitedIds.has(p.id) })));
+  set('pois', list.map(p => pt([p.x, p.y], { id: p.id, n: p.n, col: p.g === 'machen' ? '#1b7f86' : p.g === 'kaufen' ? '#8a2f6b' : col[p.k] || '#b5392b', f: !!place(p.id).fav, v: visitedIds.has(p.id) })));
 }
 function drawMarks() {
   const m = [];
@@ -140,19 +141,25 @@ $('#grip').onclick = e => { if (e.detail === 0) sheet(size === 'mid' ? 'high' : 
 addEventListener('resize', () => sheet(size));
 
 const here = () => pos ? pos.p : map.getCenter().toArray();
+// Eigener Preis aus dem Tagebuch schlägt geprüften Preis, der schlägt die Schätzung
+function cost(p) { const own = D.ofPlace(p.id).filter(e => e.price).map(e => e.price); return own.length ? { v: own.reduce((a, b) => a + b, 0) / own.length, own: true } : O.price(p); }
+const costText = p => { const c = cost(p); return !c ? '' : c.own ? `du: ${Math.round(c.v)} €` : c.v === 0 ? 'gratis' : c.sure ? `${String(c.v).replace('.', ',')} €` : `ca. ${c.v} €`; };
 const cuText = p => (p.cu || []).slice(0, 3).map(O.cuisineName).join(', ');
 
 function filtered() {
   const q = $('#q').value.trim(), s = q.length > 1 ? O.search(q, data.pois, streets) : null;
   let l = s ? s.pois : data.pois;
-  if (flt.kind) l = l.filter(p => flt.kind === 'bar' ? ['bar', 'pub', 'biergarten'].includes(p.k) : flt.kind === 'cafe' ? ['cafe', 'ice_cream'].includes(p.k) : flt.kind === 'fast_food' ? ['fast_food', 'food_court'].includes(p.k) : p.k === flt.kind);
+  if (!s) l = l.filter(p => (p.g || '') === flt.mode);
+  if (flt.kind && flt.mode) { const k = O.GROUPS[flt.mode][flt.kind][1]; l = l.filter(p => k.includes(p.k)); }
+  else if (flt.kind) l = l.filter(p => flt.kind === 'bar' ? ['bar', 'pub', 'biergarten'].includes(p.k) : flt.kind === 'cafe' ? ['cafe', 'ice_cream'].includes(p.k) : flt.kind === 'fast_food' ? ['fast_food', 'food_court'].includes(p.k) : p.k === flt.kind);
   if (flt.veg) l = l.filter(p => p.veg); if (flt.vgn) l = l.filter(p => p.vgn); if (flt.out) l = l.filter(p => p.out);
+  if (flt.ayce) l = l.filter(p => p.ayce); if (flt.tip) l = l.filter(p => p.tip); if (flt.max) l = l.filter(p => { const c = cost(p); return c && c.v <= (flt.max < 0 ? 0 : flt.max); });
   if (flt.cu) l = l.filter(p => p.cu && p.cu.includes(flt.cu));
   if (flt.open) l = l.filter(p => status(p)?.open);
   return { l, s };
 }
 const near = l => { const h = here(); return l.map(p => ({ p, d: O.meters(h, [p.x, p.y]) })).sort((a, b) => a.d - b.d); };
-const poiRow = ({ p, d }) => `<button class="row" data-poi="${esc(p.id)}"><span class="r">${fmtM(d)}</span><b>${place(p.id).fav ? '★ ' : ''}${esc(p.n)}</b><span class="mute">${esc([O.KINDS[p.k], cuText(p)].filter(Boolean).join(' · '))}</span><br>${statusHtml(p)}</button>`;
+const poiRow = ({ p, d }) => `<button class="row" data-poi="${esc(p.id)}"><span class="r">${fmtM(d)}</span><b>${place(p.id).fav ? '★ ' : ''}${esc(p.n)}</b><span class="mute">${esc([p.tip && 'Tipp', O.KINDS[p.k], cuText(p), p.ayce && 'All you can eat', costText(p)].filter(Boolean).join(' · '))}</span><br>${statusHtml(p)}</button>`;
 
 function render() {
   document.querySelectorAll('#nav button').forEach(b => b.setAttribute('aria-current', b.dataset.go === ({ favs: 'list', tour: 'list', poi: 'list', nav: 'list', parkOne: 'park', foodmap: 'diary' }[view] || view)));
@@ -170,7 +177,8 @@ function viewList({ l, s }) {
   if (!Object.keys(packs).length) { body.innerHTML = `<h1>Berlin auf dein Handy laden</h1><p>Lade einmal im WLAN die Stadtteile, die du brauchst. Danach funktionieren Karte, Suche und Routen ohne Internet.</p><div class="btns"><button class="btn main" data-go="areas">Stadtteile auswählen</button></div>`; return; }
   const rows = (s && s.pois.length && !s.dish ? l.slice(0, 60).map(p => ({ p, d: O.meters(here(), [p.x, p.y]) })) : near(l).slice(0, 60)).map(poiRow).join('');
   const st = s && s.streets.length ? '<h2>Strassen</h2>' + s.streets.map((x, i) => `<button class="row" data-street="${i}"><b>${esc(x.n)}</b></button>`).join('') : '';
-  body.innerHTML = `<h1>${l.length} ${l.length === 1 ? 'Lokal' : 'Lokale'}</h1>${s?.dish ? '<p class="mute">Treffer nach Küche. Ob ein Lokal das Gericht wirklich hat, siehst du auf der Speisekarte.</p>' : ''}${flt.open ? '<p class="mute">Lokale ohne bekannte Öffnungszeiten sind ausgeblendet.</p>' : ''}${st && !l.length ? st : ''}${rows || (st ? '' : '<p>Nichts gefunden. Nimm einen Filter weg oder such nach etwas anderem.</p>')}${l.length ? st : ''}${l.length > 60 ? '<p class="mute">Die 60 nächsten. Verschieb die Karte oder such genauer.</p>' : ''}`;
+  const what = s ? ['Treffer', 'Treffer'] : { '': ['Lokal', 'Lokale'], machen: ['Ort', 'Orte'], kaufen: ['Laden', 'Läden'] }[flt.mode];
+  body.innerHTML = `<div class="modes" role="group" aria-label="Bereich">${[['', 'Essen'], ['machen', 'Machen'], ['kaufen', 'Einkaufen']].map(([m, t]) => `<button data-area="${m}" aria-pressed="${flt.mode === m}">${t}</button>`).join('')}</div><h1>${l.length} ${what[l.length === 1 ? 0 : 1]}</h1>${flt.max && !flt.mode ? '<p class="mute">„ca.“ ist nur ein Richtwert nach Küche, pro Person mit Getränk. Preise ohne „ca.“ sind nachgeschaut oder von dir.</p>' : ''}${flt.max && flt.mode ? '<p class="mute">Orte ohne bekannten Eintritt sind ausgeblendet.</p>' : ''}${flt.ayce ? '<p class="mute">Preise und Zeiten können sich ändern, ruf vorher kurz an.</p>' : ''}${s?.dish ? '<p class="mute">Treffer nach Küche. Ob ein Lokal das Gericht wirklich hat, siehst du auf der Speisekarte.</p>' : ''}${flt.open ? '<p class="mute">Lokale ohne bekannte Öffnungszeiten sind ausgeblendet.</p>' : ''}${st && !l.length ? st : ''}${rows || (st ? '' : '<p>Nichts gefunden. Nimm einen Filter weg oder such nach etwas anderem.</p>')}${l.length ? st : ''}${l.length > 60 ? '<p class="mute">Die 60 nächsten. Verschieb die Karte oder such genauer.</p>' : ''}`;
 }
 
 function viewPoi() {
@@ -179,7 +187,7 @@ function viewPoi() {
   if (o) try { oh = o.prettifyValue({ conf: { locale: 'de', rule_sep_string: '\n', print_semicolon: false } }); } catch { /* Rohtext bleibt */ }
   const tags = [p.vgn ? 'vegan' : p.veg ? 'vegetarisch' : '', p.hal && 'halal', p.out && 'Plätze draussen', p.rs && 'rollstuhlgängig'].filter(Boolean).join(', ');
   const dl = [['Zeiten', oh && esc(oh).replace(/\n/g, '<br>')], ['Adresse', esc(p.adr)], ['Telefon', p.tel && `<a href="tel:${esc(p.tel.split(';')[0].replace(/[^+\d]/g, ''))}">${esc(p.tel)}</a>`], ['Website', p.web && `<a href="${esc(web(p.web))}" target="_blank" rel="noopener">${esc(p.web.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>`], ['Speisekarte', p.menu && `<a href="${esc(web(p.menu))}" target="_blank" rel="noopener">online ansehen</a>`], ['Gut zu wissen', tags]].filter(x => x[1]);
-  body.innerHTML = `<button class="back" data-go="list">‹ Alle Lokale</button><h1>${esc(p.n)}</h1><p class="mute">${esc([O.KINDS[p.k], cuText(p), pos && fmtM(O.meters(pos.p, [p.x, p.y]))].filter(Boolean).join(' · '))}</p><p>${statusHtml(p)}</p>
+  body.innerHTML = `<button class="back" data-go="list">‹ Zurück zur Liste</button><h1>${esc(p.n)}</h1><p class="mute">${esc([O.KINDS[p.k], cuText(p), pos && fmtM(O.meters(pos.p, [p.x, p.y]))].filter(Boolean).join(' · '))}</p><p>${statusHtml(p)}</p>${costText(p) || p.tx ? `<p>${[costText(p) && `<b>${esc(costText(p))}</b> pro Person${cost(p).sure || cost(p).own || !cost(p).v ? '' : ' (Schätzung nach Küche)'}`, p.ayce && 'All you can eat', esc(p.tx)].filter(Boolean).join('. ')}</p>${p.st ? `<p class="mute">Nachgeschaut: ${esc(p.st)}${p.q ? `, <a href="${esc(web(p.q))}" target="_blank" rel="noopener">Quelle</a>` : ''}</p>` : ''}` : ''}
   <div class="btns"><button class="btn main" data-act="route">Route</button><button class="btn" data-act="drive">Mit dem Auto</button><button class="btn" data-act="fav" aria-pressed="${!!u.fav}">${u.fav ? '★ Gemerkt' : '☆ Merken'}</button><button class="btn" data-act="parken">Parkplätze</button></div>
   <dl>${dl.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>
   <h2>Meine Besuche</h2><div class="strip">${D.ofPlace(p.id).map(e => `<button data-visit="${e.id}">${e.thumb ? `<img src="${thumbUrl(e)}" alt="${esc(e.dish || 'Besuch')}">` : `<span>${esc(e.dish || 'Besuch')}</span>`}</button>`).join('')}</div><button class="btn" data-act="visit">Besuch mit Foto eintragen</button><h2><label for="note">Meine Notiz</label></h2><textarea id="note" placeholder="Was war gut? Was kostet es?">${esc(u.note)}</textarea>
@@ -189,7 +197,7 @@ function viewPoi() {
 
 function viewFavs() {
   const l = Object.values(user.places).filter(u => u.p && (u.fav || u.note));
-  body.innerHTML = `<h1>Favoriten</h1>${l.length ? `${l.filter(u => u.fav).length > 1 ? '<div class="btns"><button class="btn main" data-act="tour">Food-Tour daraus machen</button></div>' : ''}${near(l.map(u => u.p)).map(x => poiRow(x) + (place(x.p.id).note ? `<p>${esc(place(x.p.id).note)}</p>` : '')).join('')}` : '<p>Noch nichts gemerkt. Öffne ein Lokal und tippe auf „Merken“. Ab zwei Favoriten kann die App eine Food-Tour planen.</p>'}<p class="mute">Favoriten und Notizen liegen nur auf diesem Gerät. Wenn du die Browserdaten löschst, sind sie weg.</p>`;
+  body.innerHTML = `<h1>Favoriten</h1>${l.length ? `${l.filter(u => u.fav).length > 1 ? '<div class="btns"><button class="btn main" data-act="tour">Food-Tour daraus machen</button></div>' : ''}${near(l.map(u => u.p)).map(x => poiRow(x) + (place(x.p.id).note ? `<p>${esc(place(x.p.id).note)}</p>` : '')).join('')}` : '<p>Noch nichts gemerkt. Öffne einen Ort und tippe auf „Merken“. Ab zwei Favoriten kann die App eine Food-Tour planen.</p>'}<p class="mute">Favoriten und Notizen liegen nur auf diesem Gerät. Wenn du die Browserdaten löschst, sind sie weg.</p>`;
 }
 
 const parkTitle = p => p.n || (p.k === 'laden' ? 'Ladestation' : { underground: 'Tiefgarage', 'multi-storey': 'Parkhaus', street_side: 'Parkplätze am Strassenrand', lane: 'Parkplätze am Strassenrand' }[p.art] || 'Parkplatz');
@@ -375,7 +383,7 @@ async function viewAreas() {
     const total = Object.values(packs).reduce((a, p) => a + p.bytes, 0);
     body.innerHTML = `<h1>Offline-Karten</h1><p class="mute">${total ? fmtB(total) + ' belegt' : 'Noch nichts geladen'}${free ? ' · ' + fmtB(free) + ' für die App verfügbar' : ''}${syncAt ? '<br>Zuletzt abgeglichen: ' + new Date(syncAt).toLocaleString('de-CH', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : ''}</p><p class="mute">Im WLAN hält die App geladene Stadtteile selbst aktuell. Lade nur, was du brauchst, dann startet sie schneller.</p>${O.AREAS.map(a => {
       const p = packs[a.id], r = remote?.[a.id], neu = p && r && r.hash !== p.hash;
-      return `<div class="area"><b>${a.name}</b><br><span class="mute">${p ? `${p.n} Lokale · ${fmtB(p.bytes)} · Stand ${fmtD(p.date)}` : r ? `${fmtB(r.bytes)} zum Laden` : 'Grösse steht nach dem Laden hier'}</span>${busy?.id === a.id ? `<div class="bar"><i style="width:${busy.f * 100}%"></i></div><p>${esc(busy.t)} …</p>` : `<div class="btns"><button class="btn ${p && !neu ? '' : 'main'}" data-load="${a.id}" ${busy ? 'disabled' : ''}>${p ? (neu ? 'Neue Daten laden' : 'Aktualisieren') : 'Laden'}</button>${p ? `<button class="btn red" data-del="${a.id}">Löschen</button>` : ''}</div>`}</div>`;
+      return `<div class="area"><b>${a.name}</b><br><span class="mute">${p ? `${p.n} Orte · ${fmtB(p.bytes)} · Stand ${fmtD(p.date)}` : r ? `${fmtB(r.bytes)} zum Laden` : 'Grösse steht nach dem Laden hier'}</span>${busy?.id === a.id ? `<div class="bar"><i style="width:${busy.f * 100}%"></i></div><p>${esc(busy.t)} …</p>` : `<div class="btns"><button class="btn ${p && !neu ? '' : 'main'}" data-load="${a.id}" ${busy ? 'disabled' : ''}>${p ? (neu ? 'Neue Daten laden' : 'Aktualisieren') : 'Laden'}</button>${p ? `<button class="btn red" data-del="${a.id}">Löschen</button>` : ''}</div>`}</div>`;
     }).join('')}<h2>Datenschutz</h2><p>Dein Standort bleibt auf diesem Handy. Die App sendet ihn nirgendwohin und kennt weder Konto noch Werbung noch Statistik. Favoriten, Notizen, Tagebuch mit Fotos, Autostandort und Sammelkarten liegen nur im Speicher dieses Browsers.</p><p class="mute">Wer dein entsperrtes Handy in der Hand hat, kann sie sehen. Wetter und Verkehr fragt die App immer für ganz Berlin ab, bei Bus und Bahn nur die Haltestellen, die du eintippst. Diese Dienste und GitHub sehen wie jede Website deine IP-Adresse.</p><div class="btns"><button class="btn red" data-act="wipe">Meine Daten löschen</button></div><p class="mute">Karten und Lokale: © OpenStreetMap-Mitwirkende, Lizenz ODbL.</p>`;
   };
   draw(); const e = await navigator.storage?.estimate?.(); if (e && view === 'areas') { const f = e.quota - e.usage; if (f !== free) { free = f; const t = body.scrollTop; draw(); body.scrollTop = t; } }
@@ -387,9 +395,11 @@ function chips() {
   const cs = Object.keys(count).filter(c => count[c] > 1 || O.CUISINES[c]).sort((a, b) => O.cuisineName(a).localeCompare(O.cuisineName(b), 'de'));
   const chip = (k, v, n, on) => `<button class="chip" data-f="${k}" data-v="${v}" aria-pressed="${on}">${n}</button>`;
   const left = $('#chips').scrollLeft;
-  $('#chips').innerHTML = `<button class="chip" data-act="favs">★ Favoriten</button>` + chip('open', '', 'Jetzt offen', flt.open) + `<select class="chip ${flt.cu ? 'on' : ''}" id="cu" aria-label="Küche"><option value="">Küche</option>${cs.map(c => `<option value="${esc(c)}" ${c === flt.cu ? 'selected' : ''}>${esc(O.cuisineName(c))} (${count[c]})</option>`).join('')}</select>` + [['restaurant', 'Restaurants'], ['fast_food', 'Imbiss'], ['cafe', 'Cafés'], ['bar', 'Bars']].map(([v, n]) => chip('kind', v, n, flt.kind === v)).join('') + chip('veg', '', 'Vegetarisch', flt.veg) + chip('vgn', '', 'Vegan', flt.vgn) + chip('out', '', 'Terrasse', flt.out);
+  $('#chips').innerHTML = `<button class="chip" data-act="favs">★ Favoriten</button>` + chip('open', '', 'Jetzt offen', flt.open) + `<select class="chip ${flt.max ? 'on' : ''}" id="max" aria-label="Budget pro Person">${[[0, 'Budget'], ...(flt.mode ? [[-1, 'Gratis'], [15, 'Bis 15 €'], [25, 'Bis 25 €'], [40, 'Bis 40 €']] : [[10, 'Bis 10 €'], [15, 'Bis 15 €'], [20, 'Bis 20 €'], [30, 'Bis 30 €'], [50, 'Bis 50 €']])].map(([v, t]) => `<option value="${v}" ${v === flt.max ? 'selected' : ''}>${t}</option>`).join('')}</select>` + (flt.mode ? (flt.mode === 'machen' ? chip('tip', '', 'Tipps', flt.tip) : '') + Object.entries(O.GROUPS[flt.mode]).map(([v, [n]]) => chip('kind', v, n, flt.kind === v)).join('') : chip('ayce', '', 'All you can eat', flt.ayce) + `<select class="chip ${flt.cu ? 'on' : ''}" id="cu" aria-label="Küche"><option value="">Küche</option>${cs.map(c => `<option value="${esc(c)}" ${c === flt.cu ? 'selected' : ''}>${esc(O.cuisineName(c))} (${count[c]})</option>`).join('')}</select>` + [['restaurant', 'Restaurants'], ['fast_food', 'Imbiss'], ['cafe', 'Cafés'], ['bar', 'Bars']].map(([v, n]) => chip('kind', v, n, flt.kind === v)).join('') + chip('veg', '', 'Vegetarisch', flt.veg) + chip('vgn', '', 'Vegan', flt.vgn) + chip('out', '', 'Terrasse', flt.out));
+  if (flt.mode === 'kaufen') $('#max').remove();
   $('#chips').scrollLeft = left;
-  $('#cu').onchange = e => { flt.cu = e.target.value; chips(); go('list'); };
+  if ($('#max')) $('#max').onchange = e => { flt.max = +e.target.value; chips(); go('list'); };
+  if ($('#cu')) $('#cu').onchange = e => { flt.cu = e.target.value; chips(); go('list'); };
 }
 $('#chips').onclick = e => {
   const b = e.target.closest('[data-f]'); if (!b) return; const k = b.dataset.f;
@@ -407,6 +417,7 @@ document.addEventListener('click', e => {
   if (d.poi) return openPlace(findPoi(d.poi), 'poi');
   if (d.park) return openPlace(data.parks.find(p => p.id === d.park), 'parkOne');
   if (d.street) { const s = O.search($('#q').value, data.pois, streets).streets[d.street]; follow = false; sheet('low'); return map.easeTo({ center: s.p, zoom: 16.5 }); }
+  if (d.area !== undefined) { $('#q').value = ''; setMode(d.area); return go('list'); }
   if (d.plan) { nav.pick = +d.plan; const x = nav.plans[nav.pick]; nav.r = x.r; nav.park = x.p; nav.walk = x.min; nav.to = [x.p.x, x.p.y]; nav.step = 0; nav.left = x.r.dist; nav.at = Date.now(); drawRoute([x.r.coords]); fitTo(x.r.coords); return render(); }
   if (d.mode) { nav.mode = d.mode; if (nav.from) calc(true); return render(); }
   if (d.load) return download(O.AREAS.find(a => a.id === d.load));

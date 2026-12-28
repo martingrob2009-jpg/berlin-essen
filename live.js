@@ -59,7 +59,7 @@ function roads() {
 export function show() {
   box.hidden = false; const y = box.scrollTop, act = document.activeElement?.id, open = [...box.querySelectorAll('details')].map(d => d.open);
   if (act === 'sfrom' || act === 'sto') return;
-  box.innerHTML = `<button class="back" data-go="list">‹ Lokale</button><h1>Berlin jetzt</h1>${alerts()}${weather()}${transit()}${roads()}`;
+  box.innerHTML = `<button class="back" data-go="list">‹ Orte</button><h1>Berlin jetzt</h1>${alerts()}${weather()}${transit()}${roads()}`;
   box.querySelectorAll('details').forEach((d, i) => { d.open = !!open[i]; }); box.scrollTop = y;
   for (const k of ['from', 'to']) { let t; $('#s' + k).oninput = e => { const v = e.target.value.trim(); trip[k] = null; clearTimeout(t); if (v.length < 3) { $('#h' + k).innerHTML = ''; return; } t = setTimeout(() => stops(k, v), 350); }; }
   clearInterval(tick); tick = setInterval(() => { if (box.hidden) return clearInterval(tick); if (trip.at && !document.hidden && navigator.onLine) rides(); refresh(); }, 60000);
